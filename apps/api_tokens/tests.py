@@ -21,14 +21,19 @@ class APITokenTests(TestCase):
             self.url, data, content_type="application/json"
         )
         self.assertContains(res, scope_name, status_code=201)
+        # Create endpoint returns the full unmasked token
+        token = res.json()["token"]
+        self.assertEqual(len(token), 64)
 
     async def test_list(self):
         await self.async_client.aforce_login(self.user)
         api_token = await baker.amake("api_tokens.APIToken", user=self.user)
         other_api_token = await baker.amake("api_tokens.APIToken")
         res = await self.async_client.get(self.url)
-        self.assertContains(res, api_token.token)
-        self.assertNotContains(res, other_api_token.token)
+        # List endpoint returns masked tokens (last 8 chars)
+        self.assertContains(res, api_token.token[-8:])
+        self.assertNotContains(res, api_token.token)
+        self.assertNotContains(res, other_api_token.token[-8:])
 
     async def test_destroy(self):
         await self.async_client.aforce_login(self.user)
