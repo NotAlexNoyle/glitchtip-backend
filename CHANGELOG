@@ -1,5 +1,6 @@
 # Unreleased
 
+- Security: API tokens can no longer change their owner's account. Any token, even one without scopes, could change the profile, email addresses, notification settings and recovery codes, or delete the account. These routes under `/api/0/users/`, `/api/0/generate-recovery-codes/` and `/api/0/wizard-set-token/` now need a signed-in session and answer a token with 403. Tokens can still read `/api/0/users/me/`, its email addresses and its notification settings.
 - Security: Alert recipient credentials (webhook URLs and a Zulip bot's email and API key) are shown only to callers who can edit the alert. Members and read-only API tokens got them from the alert list and the MCP alert tool (#545).
 - Fix: A NUL character in a search or filter no longer fails the request with a server error. PostgreSQL can't store or compare NUL, so the database driver now replaces it with U+FFFD (`�`), in searches and in stored values.
 
