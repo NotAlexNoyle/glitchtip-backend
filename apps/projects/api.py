@@ -25,6 +25,7 @@ from .schema import (
     ProjectKeySchema,
     ProjectOrganizationSchema,
     ProjectSchema,
+    ProjectUpdate,
     StrKeyIntValue,
 )
 
@@ -107,7 +108,7 @@ async def update_project(
     qs: QuerySet[Project],
     organization_id_or_slug: str,
     project_slug: str,
-    payload: ProjectIn,
+    payload: ProjectUpdate,
 ):
     project = await aget_object_or_404(
         Project.annotate_is_member(qs, request.auth.user_id).select_related(

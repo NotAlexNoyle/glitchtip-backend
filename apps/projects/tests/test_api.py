@@ -106,6 +106,20 @@ class ProjectsAPITestCase(TestCase):
         self.assertEqual(self.project.event_throttle_rate, 50)
         self.assertEqual(self.project.platform, "python")
 
+    async def test_projects_api_update_without_name(self):
+        res = await self.async_client.put(
+            self.update_url, {"platform": "go"}, content_type="application/json"
+        )
+        self.assertEqual(res.status_code, 200)
+        await self.project.arefresh_from_db()
+        self.assertEqual(self.project.name, "Alpha")
+        self.assertEqual(self.project.platform, "go")
+
+        res = await self.async_client.put(
+            self.update_url, {"name": None}, content_type="application/json"
+        )
+        self.assertEqual(res.status_code, 422)
+
     async def test_projects_pagination(self):
         """
         Test link header pagination

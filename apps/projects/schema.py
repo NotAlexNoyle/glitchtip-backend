@@ -34,6 +34,12 @@ class ProjectIn(NameSlugProjectSchema):
         ]
 
 
+class ProjectUpdate(ProjectIn):
+    # Optional so clients can send only the fields they change. Typed str, not
+    # str | None: an explicit null is still rejected, an omitted name is skipped.
+    name: str = Field(default=None, max_length=64)
+
+
 class ProjectSchema(NameSlugProjectSchema, ModelSchema):
     """
     A project is an organizational unit for GlitchTip events. It may contain
