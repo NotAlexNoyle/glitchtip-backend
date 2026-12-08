@@ -1393,7 +1393,12 @@ if AWS_S3_ENDPOINT_URL or "s3" in str(STORAGES["default"]["BACKEND"]).lower():
 
     AWS_S3_TRANSFER_CONFIG = TransferConfig(use_threads=False)
 if AWS_S3_ENDPOINT_URL:
-    MEDIA_URL = env.str("MEDIA_URL", f"https://{AWS_S3_ENDPOINT_URL}/{AWS_LOCATION}/")
+    # Informational only: S3 storage builds file URLs itself. Path-style
+    # (endpoint/bucket/location/), as boto3 uses for a custom endpoint.
+    _media_parts = (AWS_S3_ENDPOINT_URL, AWS_STORAGE_BUCKET_NAME, AWS_LOCATION)
+    MEDIA_URL = env.str(
+        "MEDIA_URL", "/".join(p.strip("/") for p in _media_parts if p) + "/"
+    )
     STORAGES["default"] = {"BACKEND": "storages.backends.s3boto3.S3Boto3Storage"}
 else:
     MEDIA_URL = "media/"
