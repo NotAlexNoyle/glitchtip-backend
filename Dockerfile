@@ -11,6 +11,12 @@ WORKDIR /code
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 COPY pyproject.toml uv.lock /code/
 RUN uv sync --frozen --no-install-project $(test "$IS_CI" = "True" && echo "--no-dev")
+# django-ninja imports django.test (the whole test framework) only for
+# setting_changed, which django.core.signals also provides. Remove once
+# https://github.com/vitalik/django-ninja/pull/1772 is released.
+RUN f=/usr/local/lib/python3.15/site-packages/ninja/conf.py && \
+  sed -i 's/^from django.test.signals import setting_changed$/from django.core.signals import setting_changed/' $f && \
+  ! grep -q "django.test" $f && python -m py_compile $f
 
 FROM python:3.15-slim
 ARG GLITCHTIP_VERSION=local

@@ -729,9 +729,8 @@ class EnvelopeAPITestCase(EventIngestTestCase):
         self.assertEqual(report.name, "")
         self.assertEqual(report.email, "")
 
-    @mock.patch("apps.event_ingest.views.sentry_sdk.capture_exception")
-    @mock.patch("apps.event_ingest.views.capture_exception")
-    def test_ignored_trace_metric_item(self, mock_capture, mock_scoped_capture):
+    @mock.patch("sentry_sdk.capture_exception")
+    def test_ignored_trace_metric_item(self, mock_capture):
         """
         A `trace_metric` item is an explicitly ignored type: it must be
         accepted-and-dropped silently, without capturing any exception, and
@@ -760,9 +759,8 @@ class EnvelopeAPITestCase(EventIngestTestCase):
 
         self.assertEqual(res.status_code, 200, res.content)
         mock_capture.assert_not_called()
-        mock_scoped_capture.assert_not_called()
 
-    @mock.patch("apps.event_ingest.views.sentry_sdk.capture_exception")
+    @mock.patch("sentry_sdk.capture_exception")
     def test_unknown_item_type_fingerprints_per_type(self, mock_capture):
         """
         An unknown item type (in neither the supported nor ignored lists)

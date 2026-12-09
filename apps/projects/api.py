@@ -9,7 +9,7 @@ from ninja.pagination import paginate
 
 from apps.shared.types import MeID
 from apps.teams.models import Team
-from apps.teams.schema import ProjectTeamSchema
+from apps.teams.schema import ProjectOrganizationTeamSchema, ProjectTeamSchema
 from glitchtip.api.permissions import (
     AuthHttpRequest,
     OrgScopedHttpRequest,
@@ -25,6 +25,7 @@ from .schema import (
     ProjectKeySchema,
     ProjectOrganizationSchema,
     ProjectSchema,
+    ProjectUpdate,
     StrKeyIntValue,
 )
 
@@ -78,7 +79,7 @@ async def list_projects(request: AuthHttpRequest, response: HttpResponse):
 
 @router.get(
     "projects/{slug:organization_id_or_slug}/{slug:project_slug}/",
-    response=ProjectOrganizationSchema,
+    response=ProjectOrganizationTeamSchema,
     by_alias=True,
 )
 @org_scoped(["project:read", "project:write", "project:admin"], Project)
@@ -89,9 +90,9 @@ async def get_project(
     project_slug: str,
 ):
     return await aget_object_or_404(
-        Project.annotate_is_member(qs, request.auth.user_id).select_related(
-            "organization"
-        ),
+        Project.annotate_is_member(qs, request.auth.user_id)
+        .select_related("organization")
+        .prefetch_related("teams"),
         slug=project_slug,
     )
 
@@ -107,7 +108,7 @@ async def update_project(
     qs: QuerySet[Project],
     organization_id_or_slug: str,
     project_slug: str,
-    payload: ProjectIn,
+    payload: ProjectUpdate,
 ):
     project = await aget_object_or_404(
         Project.annotate_is_member(qs, request.auth.user_id).select_related(
@@ -163,7 +164,7 @@ async def list_team_projects(
 
 @router.post(
     "teams/{slug:organization_id_or_slug}/{slug:team_slug}/projects/",
-    response={201: ProjectSchema},
+    response={201: ProjectTeamSchema},
     by_alias=True,
 )
 @org_scoped(["project:write", "project:admin"], Team)
@@ -181,9 +182,11 @@ async def create_project(
         organization=team.organization, **payload.dict(exclude_unset=True)
     )
     await project.teams.aadd(team)
-    project = await Project.annotate_is_member(
-        Project.objects, request.auth.user_id
-    ).aget(id=project.id)
+    project = await (
+        Project.annotate_is_member(Project.objects, request.auth.user_id)
+        .prefetch_related("teams")
+        .aget(id=project.id)
+    )
     return Status(201, project)
 
 

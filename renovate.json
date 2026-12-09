@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "dependencyDashboard": true,
+  "extends": ["gitlab>glitchtip/renovate-runner"],
   "rangeStrategy": "update-lockfile",
   "lockFileMaintenance": {
     "enabled": true
@@ -16,11 +16,6 @@
     }
   ],
   "packageRules": [
-    {
-      "matchUpdateTypes": ["patch", "pin", "digest"],
-      "prPriority": 10,
-      "automerge": true
-    },
     {
       "description": "test-min runs the oldest PostgreSQL that Django supports; raising it is a major-release decision.",
       "matchManagers": ["gitlabci"],

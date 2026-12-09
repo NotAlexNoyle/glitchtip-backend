@@ -82,7 +82,11 @@ class ProjectsAPITestCase(TestCase):
 
     async def test_projects_api_retrieve(self):
         res = await self.async_client.get(self.detail_url)
-        self.assertTrue(res.json()["firstEvent"])
+        data = res.json()
+        self.assertTrue(data["firstEvent"])
+        self.assertEqual(
+            data["teams"], [{"id": str(self.team.id), "slug": self.team.slug}]
+        )
 
     async def test_projects_api_update(self):
         self.assertEqual(self.project.event_throttle_rate, 0)
@@ -115,6 +119,20 @@ class ProjectsAPITestCase(TestCase):
                 self.assertEqual(res.status_code, 422)
         await self.project.arefresh_from_db()
         self.assertEqual(self.project.event_throttle_rate, 0)
+
+    async def test_projects_api_update_without_name(self):
+        res = await self.async_client.put(
+            self.update_url, {"platform": "go"}, content_type="application/json"
+        )
+        self.assertEqual(res.status_code, 200)
+        await self.project.arefresh_from_db()
+        self.assertEqual(self.project.name, "Alpha")
+        self.assertEqual(self.project.platform, "go")
+
+        res = await self.async_client.put(
+            self.update_url, {"name": None}, content_type="application/json"
+        )
+        self.assertEqual(res.status_code, 422)
 
     async def test_projects_pagination(self):
         """
@@ -342,9 +360,14 @@ class TeamProjectsAPITestCase(TestCase):
         """
         name = "test project"
         data = {"name": name}
-        await self.async_client.post(self.url, data, content_type="application/json")
+        res = await self.async_client.post(
+            self.url, data, content_type="application/json"
+        )
         project = await Project.objects.afirst()
         self.assertEqual(await project.teams.acount(), 1)
+        self.assertEqual(
+            res.json()["teams"], [{"id": str(self.team.id), "slug": self.team.slug}]
+        )
 
     async def test_project_reserved_words(self):
         data = {"name": "new"}

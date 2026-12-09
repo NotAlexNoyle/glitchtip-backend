@@ -5,7 +5,7 @@ from pydantic import ConfigDict
 
 from apps.organizations_ext.constants import OrganizationUserRole, Scopes
 from apps.organizations_ext.schema import OrganizationSchema
-from apps.projects.schema import ProjectSchema
+from apps.projects.schema import ProjectOrganizationSchema, ProjectSchema
 from apps.shared.schema.fields import SlugStr
 from glitchtip.schema import CamelSchema
 
@@ -50,6 +50,12 @@ class TeamProjectSchema(TeamSchema):
 
 class ProjectTeamSchema(ProjectSchema):
     """Project Schema with related teams"""
+
+    teams: list[TeamSlugSchema]
+
+
+class ProjectOrganizationTeamSchema(ProjectOrganizationSchema):
+    """Project detail with organization and related teams"""
 
     teams: list[TeamSlugSchema]
 
