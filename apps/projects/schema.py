@@ -21,7 +21,9 @@ class NameSlugProjectSchema(CamelSchema, ModelSchema):
 
 class ProjectIn(NameSlugProjectSchema):
     platform: str | None = None  # This shouldn't be needed, but is.
-    event_throttle_rate: int | None = None  # This shouldn't be needed, but is.
+    # Typed int with a None default so an omitted field stays unset while an
+    # explicit null is rejected: the column is NOT NULL.
+    event_throttle_rate: int = Field(default=None, ge=0, le=100)
 
     class Meta(NameSlugProjectSchema.Meta):
         model = Project

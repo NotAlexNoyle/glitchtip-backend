@@ -106,6 +106,20 @@ class ProjectsAPITestCase(TestCase):
         self.assertEqual(self.project.event_throttle_rate, 50)
         self.assertEqual(self.project.platform, "python")
 
+    async def test_projects_api_update_event_throttle_rate_bounds(self):
+        """The column is a NOT NULL percentage; out-of-range values must be a
+        422, not a 500 or a stored throttle above 100%."""
+        for value in (None, -1, 101):
+            with self.subTest(value=value):
+                res = await self.async_client.put(
+                    self.update_url,
+                    {"name": self.project.name, "eventThrottleRate": value},
+                    content_type="application/json",
+                )
+                self.assertEqual(res.status_code, 422)
+        await self.project.arefresh_from_db()
+        self.assertEqual(self.project.event_throttle_rate, 0)
+
     async def test_projects_api_update_without_name(self):
         res = await self.async_client.put(
             self.update_url, {"platform": "go"}, content_type="application/json"
