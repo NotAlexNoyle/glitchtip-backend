@@ -385,14 +385,3 @@ release_manifest_merge:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: '$CI_COMMIT_TAG =~ /^v\d+.\d+.\d+/ && $CI_COMMIT_REF_PROTECTED == "true"'
-
-update_deps:
-  image: renovate/renovate:45
-  variables:
-    RENOVATE_PLATFORM: gitlab
-    RENOVATE_ENDPOINT: https://gitlab.com/api/v4
-    RENOVATE_TOKEN: $GITLAB_ACCESS_TOKEN
-    RENOVATE_REPOSITORIES: glitchtip/glitchtip-backend
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-  script: renovate
