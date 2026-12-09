@@ -37,7 +37,7 @@ services:
     ports:
       - "3900:3900"
   garage-netem:
-    image: alpine:3.24
+    image: alpine:3.25
     network_mode: "service:garage"
     cap_add:
       - NET_ADMIN
