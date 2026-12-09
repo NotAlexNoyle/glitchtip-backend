@@ -422,9 +422,7 @@ class RustIngestAnomalyReportingTestCase(SimpleTestCase):
                 {"message": message, "fingerprint": list(scope._fingerprint or [])}
             )
 
-        with mock.patch(
-            "glitchtip.rust_ingest.sentry_sdk.capture_message", side_effect=record
-        ):
+        with mock.patch("sentry_sdk.capture_message", side_effect=record):
             _report_anomalies(anomalies, path)
         return captures
 

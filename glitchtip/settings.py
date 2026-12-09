@@ -630,6 +630,10 @@ if SENTRY_DSN:
         max_breadcrumbs=20,
     )
     sentry_sdk.get_global_scope().set_attribute("service.name", SENTRY_SERVICE_NAME)
+    # Per-task scope isolation. Without it, embedded workers share the ambient
+    # isolation scope with HTTP requests and each other, cross-polluting
+    # breadcrumbs.
+    VTASKS_TASK_CONTEXT = "glitchtip.vtasks_context.sentry_task_scope"
 
 
 def show_toolbar(request):
@@ -1218,11 +1222,6 @@ VTASKS_QUEUES = {
         "worker_concurrency": 1,
     },
 }
-
-# Per-task sentry-sdk scope isolation. Without it, embedded workers share the
-# ambient isolation scope with HTTP requests and each other, cross-polluting
-# breadcrumbs.
-VTASKS_TASK_CONTEXT = "glitchtip.vtasks_context.sentry_task_scope"
 
 # Maximum number of issues send in a single alert payload
 MAX_ISSUES_PER_ALERT = env.int("MAX_ISSUES_PER_ALERT", 3)
