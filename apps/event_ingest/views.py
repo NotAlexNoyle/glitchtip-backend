@@ -5,7 +5,6 @@ from dataclasses import asdict
 
 import orjson
 import ormsgpack
-import sentry_sdk
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.cache import cache
@@ -16,17 +15,16 @@ from django.views.decorators.csrf import csrf_exempt
 from ninja.errors import AuthenticationError
 from ninja.errors import ValidationError as NinjaValidationError
 from pydantic import ValidationError
-from sentry_sdk import capture_exception, set_context, set_level
 
 from apps.event_ingest.interfaces import IngestTaskMessage, LogIngestTaskMessage
 from apps.issue_events.constants import IssueEventType
 from apps.logs.tasks import ingest_logs
 from glitchtip.api.exceptions import ThrottleException
 from glitchtip.partition_manager import UUID7Helper
+from glitchtip.self_monitoring import sdk
 
 from .api import get_ip_address
 from .authentication import EventAuthHttpRequest, event_auth
-from .minidump_event import InvalidMinidump, minidump_to_event
 from .pii_scrubber import resolve_scrubber
 from .rust_envelope import (
     EnvelopeTooBig,
@@ -69,7 +67,7 @@ def handle_supported_payload_error(
     e: ValidationError,
     request: EventAuthHttpRequest,
 ) -> None:
-    set_level("warning")
+    sdk().set_level("warning")
     context = {"item_header": item_header.dict()}
     try:
         # Try to get a preview, limit size
@@ -78,8 +76,8 @@ def handle_supported_payload_error(
         context["payload_preview"] = {
             "hex": payload_bytes[:100].hex()
         }  # Show hex if not JSON
-    set_context("incoming event error", context)
-    capture_exception(e)
+    sdk().set_context("incoming event error", context)
+    sdk().capture_exception(e)
     logger.warning(
         f"{message} on {request.path} for type '{item_header.type}'", exc_info=e
     )
@@ -150,8 +148,8 @@ async def event_envelope_view(request: EventAuthHttpRequest, project_id: int):
     try:
         envelope_header = EnvelopeHeaderSchema.model_validate_json(envelope.header)
     except ValidationError as e:
-        set_level("warning")
-        capture_exception(e)
+        sdk().set_level("warning")
+        sdk().capture_exception(e)
         logger.warning(
             f"Envelope Header validation error on {request.path}", exc_info=e
         )
@@ -206,7 +204,7 @@ async def event_envelope_view(request: EventAuthHttpRequest, project_id: int):
                         item_type = None
                     if not isinstance(item_type, str):
                         item_type = "unknown"
-                with sentry_sdk.new_scope() as scope:
+                with sdk().new_scope() as scope:
                     scope.set_level("warning")
                     scope.fingerprint = [
                         "envelope-unsupported-item-type",
@@ -217,16 +215,16 @@ async def event_envelope_view(request: EventAuthHttpRequest, project_id: int):
                         "invalid item header",
                         {"line": item_header_line.decode(errors="replace")[:1024]},
                     )
-                    sentry_sdk.capture_exception(e)
+                    sdk().capture_exception(e)
                 break
             # Valid JSON that our schema doesn't understand — worth
             # knowing about in case the SDK spec evolved.
-            set_level("warning")
-            set_context(
+            sdk().set_level("warning")
+            sdk().set_context(
                 "invalid item header",
                 {"line": item_header_line.decode(errors="replace")[:1024]},
             )
-            capture_exception(e)
+            sdk().capture_exception(e)
             break
 
         # Handle Payload based on Type
@@ -361,8 +359,8 @@ async def event_envelope_view(request: EventAuthHttpRequest, project_id: int):
             except (
                 Exception
             ) as e:  # Catch other processing errors (like task enqueueing?)
-                set_level("error")
-                capture_exception(e)
+                sdk().set_level("error")
+                sdk().capture_exception(e)
                 logger.error(
                     f"Error processing supported item type {item_header.type} on {request.path}",
                     exc_info=e,
@@ -382,6 +380,8 @@ async def event_envelope_view(request: EventAuthHttpRequest, project_id: int):
     # If we got a minidump attachment but no event was processed from the
     # envelope, parse the minidump into a full event and enqueue it.
     if minidump_bytes and not event_processed:
+        from .minidump_event import InvalidMinidump, minidump_to_event
+
         try:
             event_data = await sync_to_async(minidump_to_event)(minidump_bytes)
             item = WebIngestIssueEvent.model_validate(event_data)
@@ -406,7 +406,7 @@ async def event_envelope_view(request: EventAuthHttpRequest, project_id: int):
         except InvalidMinidump as e:
             logger.info("Rejected minidump attachment on %s: %s", request.path, e)
         except Exception as e:
-            capture_exception(e)
+            sdk().capture_exception(e)
             logger.error(
                 "Failed to process minidump attachment on %s",
                 request.path,
@@ -433,6 +433,10 @@ async def minidump_view(request: EventAuthHttpRequest, project_id: int):
         __sentry-event: Optional msgpack scope event (sentry-native crashpad)
         sentry: Optional JSON event fields, used when __sentry-event is absent
     """
+    # Imported here so installs that never receive a minidump don't load the
+    # parser.
+    from .minidump_event import InvalidMinidump, minidump_to_event
+
     if request.method != "POST":
         return JsonResponse({"detail": "Method not allowed"}, status=405)
 
@@ -501,7 +505,7 @@ async def minidump_view(request: EventAuthHttpRequest, project_id: int):
     except InvalidMinidump:
         return JsonResponse({"detail": "Invalid minidump file"}, status=400)
     except Exception as e:
-        capture_exception(e)
+        sdk().capture_exception(e)
         logger.error("Failed to parse minidump on %s", request.path, exc_info=e)
         return JsonResponse({"detail": "Failed to parse minidump"}, status=400)
 
@@ -509,8 +513,8 @@ async def minidump_view(request: EventAuthHttpRequest, project_id: int):
     try:
         item = WebIngestIssueEvent.model_validate(event_data)
     except ValidationError as e:
-        set_level("warning")
-        capture_exception(e)
+        sdk().set_level("warning")
+        sdk().capture_exception(e)
         logger.warning(
             "Minidump event validation error on %s", request.path, exc_info=e
         )

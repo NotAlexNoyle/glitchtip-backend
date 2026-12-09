@@ -6,7 +6,6 @@ from django.conf import settings
 from django.utils import timezone
 from django_vtasks import task
 from pydantic import ValidationError
-from sentry_sdk import capture_exception
 
 from apps.event_ingest.schema import (
     InterchangeTransactionEvent,
@@ -16,6 +15,7 @@ from apps.event_ingest.schema import (
 )
 from apps.issue_events.models import IssueEvent, UserReport
 from glitchtip.partition_manager import UUID7Helper
+from glitchtip.self_monitoring import sdk
 
 from .process_event import (
     process_issue_events,
@@ -40,7 +40,7 @@ def _validate_batch(schema, tasks: list) -> list:
         try:
             messages.append(schema(**t["args"][0]))
         except ValidationError as e:
-            capture_exception(e)
+            sdk().capture_exception(e)
             logger.warning(
                 "Dropped invalid %s ingest message", schema.__name__, exc_info=e
             )
@@ -93,7 +93,7 @@ async def ingest_user_report(tasks: list):
             try:
                 parsed.append((msg, uuid.UUID(msg.event_id)))
             except (ValueError, AttributeError, TypeError) as e:
-                capture_exception(e)
+                sdk().capture_exception(e)
                 logger.warning("Dropped user report with invalid event_id", exc_info=e)
         else:
             parsed.append((msg, None))

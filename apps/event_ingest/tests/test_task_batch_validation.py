@@ -38,7 +38,7 @@ class IngestEventPoisonMessageTestCase(EventIngestTestCase):
         }
         poison = {"project_id": "not-an-int", "payload": None}
 
-        with patch("apps.event_ingest.tasks.capture_exception") as capture:
+        with patch("sentry_sdk.capture_exception") as capture:
             await ingest_event.func(_task_batch(poison, valid))
 
         capture.assert_called_once()
@@ -67,7 +67,7 @@ class IngestUserReportPoisonTestCase(EventIngestTestCase):
         poison = base | {"event_id": "12345"}
         valid = base | {"event_id": None}
 
-        with patch("apps.event_ingest.tasks.capture_exception") as capture:
+        with patch("sentry_sdk.capture_exception") as capture:
             await ingest_user_report.func(_task_batch(poison, valid))
 
         capture.assert_called_once()

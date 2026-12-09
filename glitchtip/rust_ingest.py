@@ -31,7 +31,8 @@ from collections import Counter
 from urllib.parse import parse_qsl, urlencode
 
 import orjson
-import sentry_sdk
+
+from glitchtip.self_monitoring import sdk
 
 logger = logging.getLogger(__name__)
 
@@ -217,7 +218,7 @@ def _report_anomalies(anomalies: list[dict], path: str) -> None:
     for anomaly in anomalies[:_MAX_REPORTED_ANOMALIES]:
         kind = anomaly.get("kind", "unknown")
         item_type = anomaly.get("item_type")
-        with sentry_sdk.new_scope() as scope:
+        with sdk().new_scope() as scope:
             scope.set_level("warning")
             if kind == "unsupported-item-type":
                 # Same fingerprint the Python view uses, so a genuinely-new
@@ -230,7 +231,7 @@ def _report_anomalies(anomalies: list[dict], path: str) -> None:
             else:
                 scope.fingerprint = ["envelope-anomaly", kind]
             scope.set_context("rust ingest anomaly", anomaly)
-            sentry_sdk.capture_message(
+            sdk().capture_message(
                 f"Envelope ingest anomaly ({kind}) on {_ENVELOPE_ROUTE}", "warning"
             )
         logger.warning(
@@ -249,13 +250,13 @@ def _report_anomalies(anomalies: list[dict], path: str) -> None:
     remaining = len(anomalies) - _MAX_REPORTED_ANOMALIES
     if remaining > 0:
         counts = Counter(a.get("kind", "unknown") for a in anomalies)
-        with sentry_sdk.new_scope() as scope:
+        with sdk().new_scope() as scope:
             scope.set_level("warning")
             scope.fingerprint = ["envelope-anomaly-flood"]
             scope.set_context(
                 "rust ingest anomalies", {"total": len(anomalies), "by_kind": counts}
             )
-            sentry_sdk.capture_message(
+            sdk().capture_message(
                 f"Envelope ingest reported further anomalies on {_ENVELOPE_ROUTE}",
                 "warning",
             )
@@ -379,7 +380,7 @@ class RustEnvelopeHandler:
         # (which clears only breadcrumbs): it also drops ambient
         # user/tags/contexts, so anything set on the global scope at startup
         # won't appear on ingest-path events.
-        with sentry_sdk.isolation_scope() as sentry_scope:
+        with sdk().isolation_scope() as sentry_scope:
             sentry_scope.clear()
             try:
                 await self._handle(scope, receive, send, project_id, sentry_scope)
@@ -387,7 +388,7 @@ class RustEnvelopeHandler:
                 # Same contract as Django's handler: an unexpected failure is a
                 # 500, reported, never a dropped connection.
                 _describe_request(sentry_scope, scope, project_id)
-                sentry_sdk.capture_exception(e)
+                sdk().capture_exception(e)
                 logger.exception("Rust ingest path failed on %s", scope.get("path", ""))
                 try:
                     await _send_response(
