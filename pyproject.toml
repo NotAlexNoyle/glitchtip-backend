@@ -82,6 +82,12 @@ dev = [
     "coverage>=7.13.4",
 ]
 
+[tool.uv]
+# Resolve only releases at least a day old, so a lock doesn't pick up a package
+# while its sibling releases are still being published. For a newer release:
+#   uv lock --upgrade-package <name> --exclude-newer-package <name>=false
+exclude-newer = "1 day"
+
 [tool.ruff.lint]
 extend-select = ["I"]
 ignore = [
