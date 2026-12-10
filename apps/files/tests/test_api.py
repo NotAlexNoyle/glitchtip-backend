@@ -117,12 +117,30 @@ class ChunkUploadAPITestCase(GlitchTipTestCaseMixin, TestCase):
 
         oversized = b"\0" * (CHUNK_UPLOAD_BLOB_SIZE + 1)
         rejected = [
-            ("checksum", SimpleUploadedFile(sha1(b"other").hexdigest(), b"poison")),
-            ("size", SimpleUploadedFile(sha1(oversized).hexdigest(), oversized)),
+            (
+                "checksum",
+                {"file": SimpleUploadedFile(sha1(b"other").hexdigest(), b"poison")},
+            ),
+            (
+                "size",
+                {"file": SimpleUploadedFile(sha1(oversized).hexdigest(), oversized)},
+            ),
+            (
+                "No chunks",
+                {"file_brotli": SimpleUploadedFile(sha1(b"a").hexdigest(), b"a")},
+            ),
+            # The chunk limit counts both fields together.
+            (
+                "chunks",
+                {
+                    "file": SimpleUploadedFile(sha1(b"a").hexdigest(), b"a"),
+                    "file_gzip": generate_file(b"b"),
+                },
+            ),
         ]
-        for reason, chunk in rejected:
+        for reason, data in rejected:
             with self.subTest(reason):
-                res = await self.async_client.post(self.url, {"file": chunk})
+                res = await self.async_client.post(self.url, data)
                 self.assertEqual(res.status_code, 400)
                 self.assertIn(reason, res.json()["detail"])
         self.assertEqual(await FileBlob.objects.acount(), 1)

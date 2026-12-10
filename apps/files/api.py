@@ -165,6 +165,11 @@ async def chunk_upload(
     chunks += [(chunk, True) for chunk in file_gzip or []]
     logger.info("chunkupload.post.files", extra={"len": len(chunks)})
 
+    if not chunks:
+        # Most likely a field name we don't know, such as an unadvertised
+        # compression. Failing here beats "missing chunks" at assemble time.
+        logger.info("chunkupload.end", extra={"status": 400})
+        raise HttpError(400, "No chunks; expected a file or file_gzip field")
     if len(chunks) > MAX_CHUNKS_PER_REQUEST:
         logger.info("chunkupload.end", extra={"status": 400})
         raise HttpError(400, "Too many chunks")
