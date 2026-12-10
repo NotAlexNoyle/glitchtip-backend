@@ -102,6 +102,31 @@ class ChunkUploadAPITestCase(GlitchTipTestCaseMixin, TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(await FileBlob.objects.acount(), 1)
 
+    async def test_post_uncompressed_chunk(self):
+        """Clients that negotiate no compression send chunks as `file`."""
+        content = b"sample debug file content"
+        name = sha1(content).hexdigest()
+        res = await self.async_client.post(
+            self.url, {"file": SimpleUploadedFile(name, content)}
+        )
+        self.assertEqual(res.status_code, 200)
+        blob = await FileBlob.objects.aget()
+        self.assertEqual(blob.checksum, name)
+        with blob.blob.open("rb") as stored:
+            self.assertEqual(stored.read(), content)
+
+        oversized = b"\0" * (CHUNK_UPLOAD_BLOB_SIZE + 1)
+        rejected = [
+            ("checksum", SimpleUploadedFile(sha1(b"other").hexdigest(), b"poison")),
+            ("size", SimpleUploadedFile(sha1(oversized).hexdigest(), oversized)),
+        ]
+        for reason, chunk in rejected:
+            with self.subTest(reason):
+                res = await self.async_client.post(self.url, {"file": chunk})
+                self.assertEqual(res.status_code, 400)
+                self.assertIn(reason, res.json()["detail"])
+        self.assertEqual(await FileBlob.objects.acount(), 1)
+
     async def test_post_requires_membership(self):
         other_org = await baker.amake("organizations_ext.Organization")
         url = reverse("api:get_chunk_upload_info", args=[other_org.slug])
