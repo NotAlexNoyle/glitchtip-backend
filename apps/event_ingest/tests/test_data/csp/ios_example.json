@@ -1,0 +1,11 @@
+{
+  "csp-report":{
+    "document-uri":"https://example.com/",
+    "referrer":"",
+    "violated-directive":"script-src-elem",
+    "effective-directive":"script-src-elem",
+    "original-policy":"default-src 'none'; style-src cdn.example.com; report-to /_/csp-reports",
+    "blocked-uri":"inline",
+    "status-code":200
+  }
+}

@@ -697,6 +697,29 @@ class IssueEventIngestTestCase(EventIngestTestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["culprit"], "style-src-elem")
 
+    def test_ios_csp_event_processing(self):
+        self.create_logged_in_user()
+        payload = self.get_json_data(
+            "apps/event_ingest/tests/test_data/csp/ios_example.json"
+        )
+        data = SecuritySchema(**payload)
+        event = CSPIssueEventSchema(csp=data.csp_report.dict(by_alias=True))
+        _process_issue_events(
+            [
+                IssueTaskMessage(
+                    project_id=self.project.id,
+                    organization_id=self.organization.id,
+                    payload=event.dict(by_alias=True),
+                    received=timezone.now(),
+                )
+            ]
+        )
+        issue = Issue.objects.get()
+        url = reverse("api:get_latest_issue_event", kwargs={"issue_id": issue.id})
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["culprit"], "script-src-elem")
+
     def test_project_throttle_rate(self):
         self.project.event_throttle_rate = 100
         self.project.save()

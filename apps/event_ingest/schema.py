@@ -560,7 +560,7 @@ class CSPReportSchema(LaxIngestSchema):
     """
 
     blocked_uri: str = Field(alias="blocked-uri")
-    disposition: Literal["enforce", "report"] = Field(alias="disposition")
+    disposition: Literal["enforce", "report"] | None = None
     document_uri: str = Field(alias="document-uri")
     effective_directive: str = Field(alias="effective-directive")
     original_policy: str | None = Field(alias="original-policy")
