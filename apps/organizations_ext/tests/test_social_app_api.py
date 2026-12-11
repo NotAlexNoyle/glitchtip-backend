@@ -392,6 +392,28 @@ class LoginSettingsTestCase(TestCase):
         # The headless provider redirect expects provider_id for OIDC apps
         self.assertEqual(social_apps[0]["provider"], "private-oidc")
 
+    async def test_long_provider_id(self):
+        """
+        Org apps get provider_id f"{slug[:150]}-{hex}", longer than the 30
+        characters allauth allows for SocialApp.provider, which the response
+        reuses for it.
+        """
+        provider_id = f"{'a' * 150}-abc123"
+        await SocialApp.objects.filter(pk=self.private_app.pk).aupdate(
+            provider_id=provider_id
+        )
+        await OrganizationSocialApp.objects.aupdate(is_public=True)
+        org_url = reverse(
+            "api:get_organization_login_settings", args=[self.organization.slug]
+        )
+        for url in (org_url, reverse("api:get_settings")):
+            with self.subTest(url=url):
+                res = await self.async_client.get(url)
+                self.assertEqual(res.status_code, 200)
+                self.assertIn(
+                    provider_id, [app["provider"] for app in res.json()["socialApps"]]
+                )
+
     async def test_organization_login_settings_unknown_slug(self):
         """Unknown slugs return an empty list, not 404 (no org enumeration)."""
         url = reverse("api:get_organization_login_settings", args=["no-such-org"])
