@@ -12,7 +12,9 @@ import logging
 import os
 import re
 
+from django.conf import settings
 from django.core.asgi import get_asgi_application
+from django.urls import set_script_prefix
 
 from glitchtip.startup import print_startup_banner
 
@@ -21,6 +23,12 @@ logger = logging.getLogger(__name__)
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "glitchtip.settings")
 
 application = get_asgi_application()
+
+# get_asgi_application() sets Django up without a script prefix, leaving it to
+# each request. Install BASE_PATH now, as django.setup() does under WSGI:
+# settings.STATIC_URL caches the prefix current when it is first read, and
+# this module reads it at import.
+set_script_prefix(settings.FORCE_SCRIPT_NAME or "/")
 
 # Print startup banner
 print_startup_banner()
@@ -208,7 +216,6 @@ class MCPDjangoDispatcher:
 
 
 from asgiref.sync import sync_to_async
-from django.conf import settings
 from django.contrib.staticfiles import finders
 from django.db import close_old_connections
 
@@ -322,11 +329,19 @@ from servestatic import ServeStaticASGI
 from servestatic.responders import StaticFile
 from servestatic.utils import decode_path_info
 
-# django.setup() has already installed FORCE_SCRIPT_NAME as the script prefix, so
-# this carries any BASE_PATH and matches the path the ASGI scope carries. Read
-# once: settings.STATIC_URL resolves against whatever prefix is current, so its
-# value depends on when it is first read.
-_STATIC_PREFIX = settings.STATIC_URL
+# STATIC_URL carries any BASE_PATH, installed as the script prefix at the top of
+# this module. A proxy that forwards the base path reaches the files there; one
+# that strips it reaches them without it, so they are served under both.
+_STATIC_PREFIXES = tuple(
+    dict.fromkeys(
+        (
+            settings.STATIC_URL,
+            settings.STATIC_URL.removeprefix(
+                (settings.FORCE_SCRIPT_NAME or "").rstrip("/")
+            ),
+        )
+    )
+)
 
 # Everything that is not content-addressed is refetched this often, so an
 # upgrade cannot leave a client pinned to a stale copy for longer than this.
@@ -352,7 +367,9 @@ def _is_hashed_asset(path: str, url: str) -> bool:
     Anything in a subdirectory -- assets/, admin/, allauth's -- keeps its name
     across a release, so it keeps the short TTL.
     """
-    rel = url.removeprefix(_STATIC_PREFIX)
+    rel = next(
+        (url.removeprefix(p) for p in _STATIC_PREFIXES if url.startswith(p)), url
+    )
     if "/" in rel:
         return False
     return bool(_HASHED_BUNDLE.search(rel))
@@ -440,14 +457,15 @@ class PathSendServeStatic(ServeStaticASGI):
 def serve_static(app):
     """Wrap ``app`` so requests under STATIC_URL are answered before Django."""
     if not settings.DEBUG:
-        return PathSendServeStatic(
+        static_app = PathSendServeStatic(
             app,
-            root=settings.STATIC_ROOT,
-            prefix=_STATIC_PREFIX,
             max_age=_STATIC_MAX_AGE,
             immutable_file_test=_is_hashed_asset,
             add_headers_function=_add_security_headers,
         )
+        for prefix in _STATIC_PREFIXES:
+            static_app.add_files(settings.STATIC_ROOT, prefix=prefix)
+        return static_app
 
     # Development never runs collectstatic, so there is no tree to index and
     # everything would 404. Resolve against the directories the staticfiles
@@ -467,8 +485,9 @@ def serve_static(app):
     for finder in finders.get_finders():
         # Both finders Django enables by default expose their directories here.
         for storage in getattr(finder, "storages", {}).values():
-            prefix = _STATIC_PREFIX + (getattr(storage, "prefix", None) or "")
-            static_app.add_files(storage.location, prefix=prefix)
+            for static_prefix in _STATIC_PREFIXES:
+                prefix = static_prefix + (getattr(storage, "prefix", None) or "")
+                static_app.add_files(storage.location, prefix=prefix)
     return static_app
 
 

@@ -1,7 +1,10 @@
 import gzip
 import os
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import brotli
 from django.test import SimpleTestCase, override_settings
@@ -324,3 +327,47 @@ class DebugFindersTestCase(SimpleTestCase):
                 app = serve_static(MockASGIApp())
                 _, headers, _ = await request(app, "/static/main-ABCDEFGH.js", "gzip")
         self.assertEqual(headers["cache-control"], "max-age=0, public")
+
+
+class BasePathTestCase(SimpleTestCase):
+    def test_static_prefixes_follow_base_path(self):
+        """The prefixes are fixed when glitchtip.asgi is imported, so import it
+        afresh with BASE_PATH set."""
+        r = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import glitchtip.asgi; print(glitchtip.asgi._STATIC_PREFIXES)",
+            ],
+            env={
+                **os.environ,
+                "DJANGO_SETTINGS_MODULE": "glitchtip.settings",
+                "BASE_PATH": "/glitchtip",
+            },
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            r.stdout.splitlines()[-1], "('/glitchtip/static/', '/static/')"
+        )
+
+    async def test_files_are_served_with_and_without_base_path(self):
+        """A proxy may forward BASE_PATH or strip it."""
+        prefixes = ("/glitchtip/static/", "/static/")
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "main-ABCDEFGH.js").write_bytes(b"x")
+            with (
+                patch("glitchtip.asgi._STATIC_PREFIXES", prefixes),
+                override_settings(DEBUG=False, STATIC_ROOT=root),
+            ):
+                app = serve_static(MockASGIApp())
+                for prefix in prefixes:
+                    with self.subTest(prefix=prefix):
+                        status, headers, _ = await request(
+                            app, prefix + "main-ABCDEFGH.js", "gzip"
+                        )
+                        self.assertEqual(status, 200)
+                        self.assertIn("immutable", headers["cache-control"])
