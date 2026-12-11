@@ -155,6 +155,9 @@ def importer_failed(request: HttpRequest, exc: ImporterException):
 
 
 class SocialAppSchema(ModelSchema):
+    # Holds provider_id when set (see _serialize_social_app), which may be up
+    # to 200 characters; the model's provider field allows only 30.
+    provider: str
     scopes: list[str]
     brand: str
     """Identity provider brand for display (e.g. picking a logo). Unlike
