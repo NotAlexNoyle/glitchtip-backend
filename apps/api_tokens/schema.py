@@ -55,7 +55,8 @@ def _resolve_scopes(obj) -> list[str]:
 
 
 class APITokenSchema(ModelSchema):
-    """Full token schema — used only for POST create response."""
+    """The full token: the create response, the setup wizard, and /api/0/ echoing
+    the token the request authenticated with. Lists use APITokenListSchema."""
 
     id: int
     label: str
