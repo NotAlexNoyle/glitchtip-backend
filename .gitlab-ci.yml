@@ -50,7 +50,7 @@ test-min:
   services:
     # Oldest PostgreSQL Django supports; raising it needs a major release.
     - postgres:15
-    - name: redis:7
+    - name: redis:8
       alias: redis
   cache:
     - key:
