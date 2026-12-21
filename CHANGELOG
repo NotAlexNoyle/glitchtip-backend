@@ -1,3 +1,7 @@
+# Unreleased
+
+- Security: Alert recipient credentials (webhook URLs and a Zulip bot's email and API key) are shown only to callers who can edit the alert. Members and read-only API tokens got them from the alert list and the MCP alert tool (#545).
+
 # 7.0.2
 
 - Security: orjson is replaced by jiter for reading and writing JSON. orjson has unfixed vulnerabilities in `loads()` and `dumps()` and no release that fixes them (#543). Numbers too large to represent, such as `1e400`, are still refused in API request bodies.
