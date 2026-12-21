@@ -42,6 +42,13 @@ class ProjectsAPITestCase(TestCase):
         self.client.force_login(self.user)
         self.async_client.force_login(self.user)
 
+    async def test_projects_api_list_nul_in_query(self):
+        """PostgreSQL rejects a NUL character; the driver replaces it."""
+        url = reverse("api:list_organization_projects", args=[self.organization.slug])
+        res = await self.async_client.get(url, {"query": "team:a\x00b"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json(), [])
+
     async def test_projects_api_list(self):
         # Ensure project annotate_is_member works with two teams on one project
         await baker.amake(

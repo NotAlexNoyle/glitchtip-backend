@@ -1145,6 +1145,11 @@ for _db_alias, db_config in DATABASES.items():
                 f"disable prepared statements; got {_prepare_threshold!r}"
             )
 
+    # PostgreSQL can't store or compare a NUL character, so one in a search
+    # term or a stored value fails the whole query. The driver sends U+FFFD in
+    # its place, in lookups as well as writes.
+    options.setdefault("nul_policy", "replace")
+
     # TLS and, when enabled, RDS IAM authentication. An OPTIONS entry set
     # explicitly in a DATABASES override still wins over the environment.
     _db_iam.configure_options(
