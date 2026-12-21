@@ -1,6 +1,20 @@
-# 7.1.0 (Unreleased)
+# 7.0.2
 
+- Security: orjson is replaced by jiter for reading and writing JSON. orjson has unfixed vulnerabilities in `loads()` and `dumps()` and no release that fixes them (#543). Numbers too large to represent, such as `1e400`, are still refused in API request bodies.
+- Feat: `/_health/full/` checks PostgreSQL, and Valkey when it is the cache, and answers 200 or 503 with the status of each check. It is meant for external uptime monitors: keep liveness and readiness probes on `/_health/`, so a database outage does not restart or unready every replica at once. A database in recovery (a read-only standby) counts as down. The endpoint needs no authentication, so its response never includes error details, and each process runs at most one set of checks every 2 seconds however many probes arrive.
 - Feat: Authenticate to Azure Blob storage with a managed identity instead of an account key. Set `AZURE_USE_MANAGED_IDENTITY=true` together with `DEFAULT_FILE_STORAGE=storages.backends.azure_storage.AzureStorage`, `AZURE_ACCOUNT_NAME` and `AZURE_CONTAINER`, and leave `AZURE_ACCOUNT_KEY` unset. GlitchTip uses `DefaultAzureCredential`, which covers AKS workload identity and system- or user-assigned managed identity; set `AZURE_CLIENT_ID` to pick a user-assigned one. The identity needs the Storage Blob Data Contributor role on the container. When the flag is set with a non-Azure storage backend, without `AZURE_ACCOUNT_NAME`, or together with `AZURE_ACCOUNT_KEY`, GlitchTip logs a `RuntimeWarning` at startup naming the variable and does not use the managed identity.
+- Feat: Project detail and create responses include the project's teams, and updating a project no longer requires `name`. The Terraform provider `jianyuan/sentry` needs both: every `sentry_project` apply failed with an inconsistent-result error, and a teams-only change failed with a 422.
+- Perf: Django's middleware runs on the event loop instead of in a thread per request, and sessions stored in Valkey are read asynchronously, so API and ingest requests take less CPU.
+- Perf: Each process uses less memory at startup. sentry-sdk, the minidump parser and the OTLP protobuf modules load only when something uses them, and the Docker image no longer loads Django's test framework.
+- Change: Project and status page slugs can no longer be only digits, as organization slugs already can't since 7.0.0. A new slug made from an all-digit name gets a `-1` suffix. Existing slugs are not renamed.
+- Change: django-organizations and django-extensions are no longer dependencies. A migration drops the unused organization invitation table; pending invites have always been stored as organization members, so no invite is lost.
+- Fix: Chunk uploads accept uncompressed chunks. Clients that send chunks without gzip use the `file` field instead of `file_gzip` and got a 422 (#540). An upload request with no chunk in it is refused instead of answering 200 and failing later, at assembly.
+- Fix: Behind `BASE_PATH`, static file URLs include the base path, and the files are served whether the proxy forwards the base path or strips it.
+- Fix: Creating a project with the same name as a deleted project in the organization works. It failed with a server error.
+- Fix: Login settings no longer fail with a server error for an organization with its own SSO provider and a slug longer than 23 characters. Once that provider was public, the instance settings failed too.
+- Fix: A project's `eventThrottleRate` must be between 0 and 100. A null or negative value gave a server error, and a value over 100 was stored.
+- Fix: The default `MEDIA_URL` for S3 storage is a valid URL; it held the scheme twice (`https://https://...`). Stored file URLs were not affected.
+- Deps: glitchtip-rust 0.14.0, django-vtasks 4.0, django-vpg 0.8, django-vcache 3.4.0, jiter 0.21. orjson, django-organizations and django-extensions are removed.
 
 # 7.0.1
 
