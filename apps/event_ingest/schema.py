@@ -753,6 +753,10 @@ class LogItemSchema(BaseModel):
         "host.name": "host",
         "sentry.severity_number": "severity_number",
     }
+    # sentry-python sends its server_name as ``server.address`` rather than
+    # ``host.name``. Used for ``host`` only when nothing else set it, and kept
+    # in data too, because in OTel conventions it can name a remote peer.
+    _HOST_FALLBACK_ATTRIBUTE: typing.ClassVar[str] = "server.address"
     # Attributes consumed during normalization (not stored in data).
     _ATTRIBUTE_SKIP: typing.ClassVar[set[str]] = {
         "sentry.severity_text",
@@ -802,6 +806,11 @@ class LogItemSchema(BaseModel):
             elif attr_key not in cls._ATTRIBUTE_SKIP:
                 # Promote as top-level extra (goes into JSONB data)
                 values[attr_key] = plain_value
+
+        if not values.get("host") and isinstance(
+            fallback := values.get(cls._HOST_FALLBACK_ATTRIBUTE), str
+        ):
+            values["host"] = fallback
 
         return values
 
