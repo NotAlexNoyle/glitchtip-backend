@@ -1,6 +1,7 @@
 # Unreleased
 
 - Security: Alert recipient credentials (webhook URLs and a Zulip bot's email and API key) are shown only to callers who can edit the alert. Members and read-only API tokens got them from the alert list and the MCP alert tool (#545).
+- Fix: A NUL character in a search or filter no longer fails the request with a server error. PostgreSQL can't store or compare NUL, so the database driver now replaces it with U+FFFD (`�`), in searches and in stored values.
 
 # 7.0.2
 
