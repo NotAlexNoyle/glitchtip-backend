@@ -137,16 +137,20 @@ class LogItemSchemaCompatTestCase(TestCase):
         """sentry-python sends its server_name as server.address."""
         from apps.event_ingest.schema import LogItemSchema
 
+        sdk = {"sentry.sdk.name": {"value": "sentry.python"}}
         cases = [
-            ({"server.address": {"value": "web-1"}}, "web-1"),
+            ({**sdk, "server.address": {"value": "web-1"}}, "web-1"),
             (
                 {
+                    **sdk,
                     "server.address": {"value": "peer"},
                     "host.name": {"value": "web-2"},
                 },
                 "web-2",
             ),
-            ({"server.address": {"value": 5}}, ""),
+            ({**sdk, "server.address": {"value": 5}}, ""),
+            # OTLP: a record's server.address is a remote peer
+            ({"server.address": {"value": "db.internal"}}, ""),
         ]
         for attributes, host in cases:
             with self.subTest(attributes=attributes):
