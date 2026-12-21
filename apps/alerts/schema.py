@@ -1,4 +1,6 @@
+import copy
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from ninja import Field, ModelSchema
@@ -68,6 +70,35 @@ AlertRecipientIn = Annotated[
 ]
 
 
+# Config keys a read-only caller may see. The rest (a Zulip bot's email and API
+# key) are credentials.
+PUBLIC_RECIPIENT_CONFIG_KEYS = {"channel", "topic"}
+
+
+def recipient_url_host(url: str) -> str:
+    """The scheme and host of a recipient URL, without credentials.
+
+    Webhook URLs carry their secret in the path or query (Slack, Discord, ntfy
+    topics) or in the user info, so only the host is safe to show to callers
+    who cannot edit the alert.
+    """
+    if not url:
+        return url
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}/"
+
+
+def redact_recipient(recipient: AlertRecipient) -> AlertRecipient:
+    redacted = copy.copy(recipient)
+    redacted.url = recipient_url_host(recipient.url)
+    redacted.config = {
+        k: v
+        for k, v in (recipient.config or {}).items()
+        if k in PUBLIC_RECIPIENT_CONFIG_KEYS
+    }
+    return redacted
+
+
 class AlertRecipientSchema(CamelSchema, ModelSchema):
     class Meta:
         model = AlertRecipient
@@ -115,4 +146,9 @@ class ProjectAlertSchema(CamelSchema, ModelSchema):
 
     @staticmethod
     def resolve_alert_recipients(obj):
-        return obj.alertrecipient_set
+        # Recipient URLs and config hold credentials. Only callers who can
+        # edit the alert see them; the edit form sends them back, and updates
+        # match recipients by url. Unset means no.
+        if getattr(obj, "show_recipient_secrets", False) is True:
+            return obj.alertrecipient_set.all()
+        return [redact_recipient(r) for r in obj.alertrecipient_set.all()]

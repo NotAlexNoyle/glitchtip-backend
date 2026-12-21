@@ -1,3 +1,4 @@
+from apps.alerts.schema import recipient_url_host
 from apps.issue_events.constants import EventStatus
 from apps.issue_events.models import Issue, IssueEvent
 from apps.issue_events.utils import get_entries
@@ -115,7 +116,8 @@ def serialize_alert(alert) -> dict:
             {
                 "id": r.id,
                 "recipientType": r.recipient_type,
-                "url": r.url,
+                # Read-only tooling never needs the credential in the URL.
+                "url": recipient_url_host(r.url),
             }
             for r in recipients
         ]

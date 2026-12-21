@@ -7,6 +7,7 @@ from django.utils import timezone
 from mcp.server.auth.provider import AccessToken
 from model_bakery import baker
 
+from apps.alerts.models import ProjectAlert
 from apps.issue_events.constants import EventStatus
 from apps.mcp.auth import validate_token
 from apps.mcp.data import (
@@ -641,8 +642,20 @@ class SerializerTest(TestCase):
             timespan_minutes=30,
             quantity=5,
         )
+        baker.make(
+            "alerts.AlertRecipient",
+            alert=alert,
+            recipient_type="slack",
+            url="https://hooks.slack.com/services/T0/B0/secret",
+        )
+        alert = ProjectAlert.objects.prefetch_related("alertrecipient_set").get(
+            pk=alert.pk
+        )
         result = serialize_alert(alert)
         self.assertEqual(result["name"], "My Alert")
+        self.assertEqual(
+            result["alertRecipients"][0]["url"], "https://hooks.slack.com/"
+        )
         self.assertEqual(result["timespanMinutes"], 30)
         self.assertEqual(result["quantity"], 5)
 

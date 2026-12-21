@@ -1,10 +1,12 @@
-from django.db.models import QuerySet
+from django.db.models import Exists, QuerySet
 from django.http import Http404, HttpResponse
 from django.shortcuts import aget_object_or_404
 from ninja import Router, Status
 
+from apps.organizations_ext.constants import ROLES
 from apps.projects.models import Project
 from glitchtip.api.permissions import (
+    OrgScope,
     OrgScopedHttpRequest,
     org_scoped,
     org_scoped_list,
@@ -34,6 +36,26 @@ def _prepare_recipient_data(recipient: dict) -> dict:
     return cleaned
 
 
+RECIPIENT_SECRET_SCOPES = frozenset({"project:write", "project:admin"})
+
+
+def _can_see_recipient_secrets(request: OrgScopedHttpRequest) -> Exists | None:
+    """Whether the caller could edit these alerts, as a gate on the list query.
+
+    The list route admits project:read, so the caller's role is unknown here.
+    Same rule as the write routes: a role holding a write scope, capped by
+    the token's scopes. None when the token alone rules it out.
+    """
+    required = RECIPIENT_SECRET_SCOPES
+    if request.auth.auth_type == "token":
+        required = required & set(request.auth.data.get_scopes())
+        if not required:
+            return None
+    roles = tuple(i for i, r in enumerate(ROLES) if required & r["scopes"])
+    scope = request.org_scope
+    return OrgScope(scope.user_id, scope.org_id, required, roles).gate()
+
+
 def get_project_alert_queryset(user_id: int, organization_slug: str, project_slug: str):
     return ProjectAlert.objects.filter(
         project__organization__users=user_id,
@@ -55,9 +77,12 @@ async def list_project_alerts(
     project_slug: str,
 ):
     # The slug alone is not unique across orgs; the gate scopes this to the org.
-    return ProjectAlert.objects.filter(project__slug=project_slug).prefetch_related(
+    qs = ProjectAlert.objects.filter(project__slug=project_slug).prefetch_related(
         "alertrecipient_set"
     )
+    if can_see_secrets := _can_see_recipient_secrets(request):
+        qs = qs.annotate(show_recipient_secrets=can_see_secrets)
+    return qs
 
 
 @router.post(
@@ -83,9 +108,11 @@ async def create_project_alert(
             for recipient in recipients
         ]
     )
-    return await ProjectAlert.objects.prefetch_related("alertrecipient_set").aget(
-        id=project_alert.id
-    )
+    project_alert = await ProjectAlert.objects.prefetch_related(
+        "alertrecipient_set"
+    ).aget(id=project_alert.id)
+    project_alert.show_recipient_secrets = True  # write scope checked above
+    return project_alert
 
 
 @router.put(
@@ -130,7 +157,9 @@ async def update_project_alert(
     if delete_recipient_ids:
         await alert.alertrecipient_set.filter(pk__in=delete_recipient_ids).adelete()
 
-    return await qs.aget(id=alert.id)
+    alert = await qs.aget(id=alert.id)
+    alert.show_recipient_secrets = True  # write scope checked above
+    return alert
 
 
 @router.delete(

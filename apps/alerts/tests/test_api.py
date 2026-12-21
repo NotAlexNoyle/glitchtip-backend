@@ -1,6 +1,7 @@
 from unittest import mock
 
-from django.test import TestCase
+from asgiref.sync import sync_to_async
+from django.test import AsyncClient, TestCase
 from django.urls import reverse
 from model_bakery import baker
 
@@ -36,6 +37,73 @@ class AlertAPITestCase(GlitchTipTestCaseMixin, TestCase):
         res = await self.async_client.get(url)
         self.assertContains(res, alert.id)
         self.assertEqual(len(res.json()), 1)
+
+    async def test_recipient_secrets_need_write_scope(self):
+        """Only a caller who could edit the alert sees recipient credentials:
+        webhook URLs and the Zulip bot's email and API key."""
+        alert = await baker.amake("alerts.ProjectAlert", project=self.project)
+        slack = "https://user:pass@hooks.slack.com/services/T0/B0/secret"
+        await baker.amake(
+            "alerts.AlertRecipient",
+            alert=alert,
+            recipient_type=RecipientType.SLACK,
+            url=slack,
+        )
+        await baker.amake(
+            "alerts.AlertRecipient",
+            alert=alert,
+            recipient_type=RecipientType.ZULIP,
+            url="https://zulip.example.com/",
+            config={
+                "bot_email": "bot@zulip.example.com",
+                "api_key": "zulip-key",
+                "channel": "alerts",
+                "topic": "GlitchTip Alerts",
+            },
+        )
+        url = reverse(
+            "api:list_project_alerts", args=[self.organization.slug, self.project.slug]
+        )
+        admin_token = await baker.amake("api_tokens.APIToken", user=self.user, scopes=0)
+        await sync_to_async(admin_token.add_permissions)(
+            ["project:read", "project:write"]
+        )
+        read_token = await baker.amake("api_tokens.APIToken", user=self.user, scopes=0)
+        await sync_to_async(read_token.add_permission)("project:read")
+        member = await baker.amake("users.user")
+        await self.organization.aadd_user(member, OrganizationUserRole.MEMBER)
+
+        cases = [
+            ("admin session", self.user, None, True),
+            ("member session", member, None, False),
+            ("admin, write token", None, admin_token, True),
+            ("admin, read-only token", None, read_token, False),
+        ]
+        for name, user, token, sees_secrets in cases:
+            with self.subTest(name):
+                client = AsyncClient()
+                headers = {}
+                if user:
+                    await client.aforce_login(user)
+                else:
+                    headers["authorization"] = f"Bearer {token.token}"
+                res = await client.get(url, headers=headers)
+                self.assertEqual(res.status_code, 200)
+                recipients = {
+                    r["recipientType"]: r for r in res.json()[0]["alertRecipients"]
+                }
+                zulip_config = recipients["zulip"]["config"]
+                if sees_secrets:
+                    self.assertEqual(recipients["slack"]["url"], slack)
+                    self.assertEqual(zulip_config["api_key"], "zulip-key")
+                    self.assertEqual(zulip_config["bot_email"], "bot@zulip.example.com")
+                else:
+                    self.assertEqual(
+                        recipients["slack"]["url"], "https://hooks.slack.com/"
+                    )
+                    self.assertEqual(
+                        zulip_config, {"channel": "alerts", "topic": "GlitchTip Alerts"}
+                    )
 
     async def test_project_alerts_create(self):
         url = reverse(
