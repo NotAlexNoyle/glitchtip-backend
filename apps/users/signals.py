@@ -1,7 +1,6 @@
 import logging
 
 from allauth.account.signals import user_logged_in
-from allauth.socialaccount.models import SocialAccount
 from django.db.models import Prefetch
 from django.dispatch import receiver
 
@@ -14,17 +13,20 @@ logger = logging.getLogger(__name__)
 
 
 @receiver(user_logged_in)
-async def add_user_to_socialapp_organization(request, user, **kwargs):
+async def add_user_to_socialapp_organization(request, user, sociallogin=None, **kwargs):
     """
-    Add user to organization if organization-social app exists
+    Add user to the organizations whose social app they just logged in with.
+
+    Only this login counts, not every social account the user has linked:
+    otherwise a member removed from the organization rejoins with a password.
     """
-    # Lazy queryset: composes into the SocialApp filter as a SQL subquery,
-    # so no standalone query runs here (async-safe either way).
-    user_providers = SocialAccount.objects.filter(user=user).values_list(
-        "provider", flat=True
-    )
+    if sociallogin is None:
+        return
     social_apps = (
-        org_social_apps_for_provider(user_providers)
+        org_social_apps_for_provider(sociallogin.account.provider)
+        # Apps without a provider_id share their provider's name, so a login
+        # through a server-wide one looks the same up to here.
+        .filter(client_id=sociallogin.provider.app.client_id)
         # A soft-deleted org may have no members left; joining would make
         # this user its owner while it waits for cleanup.
         .filter(organizationsocialapp__organization__is_deleted=False)
