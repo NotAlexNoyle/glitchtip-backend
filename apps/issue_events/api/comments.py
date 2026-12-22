@@ -60,7 +60,7 @@ class PostCommentSchema(Schema):
 
 
 async def get_comment_for_change(
-    request: OrgScopedHttpRequest, qs: QuerySet[Comment], issue_id: int, comment_id: int
+    request: AuthHttpRequest, qs: QuerySet[Comment], issue_id: int, comment_id: int
 ) -> Comment:
     """The comment, if the caller wrote it or is a manager or owner."""
     user_id = request.auth.user_id
@@ -145,10 +145,9 @@ async def update_comment(
     comment_id: int,
     payload: PostCommentSchema,
 ):
-    try:
-        comment = await get_queryset(request, issue_id).aget(id=comment_id)
-    except Comment.DoesNotExist:
-        raise HttpError(400, "Comment does not exist")
+    comment = await get_comment_for_change(
+        request, get_queryset(request, issue_id), issue_id, comment_id
+    )
 
     comment.text = payload.data["text"]
     await comment.asave()
@@ -190,10 +189,9 @@ async def delete_comment(
     issue_id: int,
     comment_id: int,
 ):
-    try:
-        comment = await get_queryset(request, issue_id).aget(id=comment_id)
-    except Comment.DoesNotExist:
-        raise HttpError(400, "Comment does not exist")
+    comment = await get_comment_for_change(
+        request, get_queryset(request, issue_id), issue_id, comment_id
+    )
     await comment.adelete()
 
     return Status(204, None)
