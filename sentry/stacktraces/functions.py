@@ -4,7 +4,6 @@ from .platform import get_behavior_family_for_platform
 
 _windecl_hash = re.compile(r"^@?(.*?)@[0-9]+$")
 _rust_hash = re.compile(r"::h[a-z0-9]{16}$")
-_cpp_trailer_re = re.compile(r"(\bconst\b|&)$")
 _rust_blanket_re = re.compile(r"^([A-Z] as )")
 _lambda_re = re.compile(
     r"""(?x)
@@ -29,6 +28,11 @@ _anon_namespace_re = re.compile(
     \?A0x[a-f0-9]{8}::
     """
 )
+
+# Function names come from the client, and trimming is not linear in their
+# length. Longer ones are left untrimmed.
+MAX_TRIM_LENGTH = 4096
+MAX_GENERIC_DEPTH = 32
 
 PAIRS = {"(": ")", "{": "}", "[": "]", "<": ">"}
 
@@ -89,6 +93,17 @@ def split_func_tokens(s):
     return ["".join(x) for x in rv]
 
 
+def strip_cpp_trailers(function):
+    """Remove trailing "const" and "&" qualifiers"""
+    while True:
+        if function.endswith("&"):
+            function = function.rstrip("&").rstrip()
+        elif function.endswith("const") and not re.match(r"\w", function[-6:-5]):
+            function = function[:-5].rstrip()
+        else:
+            return function
+
+
 def trim_function_name(function, platform, normalize_lambdas=True):
     """Given a function value from the frame's function attribute this returns
     a trimmed version that can be stored in `function_name`.  This is only used
@@ -96,7 +111,7 @@ def trim_function_name(function, platform, normalize_lambdas=True):
     """
     if get_behavior_family_for_platform(platform) != "native":
         return function
-    if function in ("<redacted>", "<unknown>"):
+    if function in ("<redacted>", "<unknown>") or len(function) > MAX_TRIM_LENGTH:
         return function
 
     original_function = function
@@ -106,12 +121,7 @@ def trim_function_name(function, platform, normalize_lambdas=True):
     if function.startswith(("[", "+[", "-[")):
         return function
 
-    # Chop off C++ trailers
-    while True:
-        match = _cpp_trailer_re.search(function)
-        if match is None:
-            break
-        function = function[: match.start()].rstrip()
+    function = strip_cpp_trailers(function)
 
     # Because operator<< really screws with our balancing, so let's work
     # around that by replacing it with a character we do not observe in
@@ -153,17 +163,22 @@ def trim_function_name(function, platform, normalize_lambdas=True):
 
     # Resolve generic types, but special case rust which uses things like
     # <Foo as Bar>::baz to denote traits.
+    depth = 0
+
     def process_generics(value, start):
+        nonlocal depth
         # Special case for lambdas
         if value == "lambda" or _lambda_re.match(value):
             return "<%s>" % value
 
-        if start > 0:
+        if start > 0 or depth >= MAX_GENERIC_DEPTH:
             return "<T>"
 
         # Rust special cases
         value = _rust_blanket_re.sub("", value)  # prefer trait for blanket impls
+        depth += 1
         value = replace_enclosed_string(value, "<", ">", process_generics)
+        depth -= 1
         return value.split(" as ", 1)[0]
 
     function = replace_enclosed_string(function, "<", ">", process_generics)

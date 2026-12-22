@@ -10,8 +10,10 @@ import re
 
 MAX_DESCRIPTION_LENGTH = 500
 
-# Match single-quoted strings (including escaped quotes inside)
-_STRING_LITERAL_RE = re.compile(r"'(?:[^'\\]|\\.)*'")
+# Match single-quoted strings (including escaped quotes inside). An unclosed
+# string runs to the end: failing there instead would retry from every quote,
+# which is quadratic on client-supplied text.
+_STRING_LITERAL_RE = re.compile(r"'(?:[^'\\]|\\.?)*+(?:'|\Z)", re.DOTALL)
 
 # Match numeric literals (integers and floats) that aren't part of identifiers
 _NUMERIC_LITERAL_RE = re.compile(r"\b\d+(?:\.\d+)?\b")

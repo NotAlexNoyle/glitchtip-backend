@@ -1,3 +1,5 @@
+import time
+
 from django.test import TestCase
 
 from apps.performance.parameterize import (
@@ -88,3 +90,10 @@ class ParameterizeDescriptionTestCase(TestCase):
         long_desc = "SELECT " + "x" * 600
         result = parameterize_description("db.sql.query", long_desc)
         self.assertEqual(len(result), 500)
+
+    def test_unclosed_string_is_scanned_once(self):
+        # Quadratic patterns took over 10 seconds on this.
+        start = time.process_time()
+        result = parameterize_description("db", "SELECT '" + "\\'" * 50_000)
+        self.assertLess(time.process_time() - start, 2)
+        self.assertEqual(result, "SELECT %s")

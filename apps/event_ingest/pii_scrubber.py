@@ -153,13 +153,18 @@ EVENT_SECTIONS: tuple[str, ...] = (
 # The Luhn check below removes the bulk of false positives (order ids, etc.).
 _CARD_RE = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
 
-# PEM-style private key block. Whole value is replaced when this is present.
+# These run on client-supplied text, so they must stay linear: a match that
+# fails only at the end of the text is retried from every possible start.
+
+# PEM-style private key block. One with no END line (a truncated value) is
+# redacted to the end of the text.
 _PRIVATE_KEY_RE = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
+    r".*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
     re.DOTALL,
 )
 
-_EMAIL_RE = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
+_EMAIL_RE = re.compile(r"(?<![\w.+-])[\w.+-]++@[\w-]+\.[\w.-]+\b")
 
 # Separators stripped when normalizing a key for comparison, so that
 # ``X-Api-Key``, ``api_key`` and ``apikey`` all collapse to one form.
