@@ -514,6 +514,7 @@ class AccountRoutesTokenTestCase(GlitchTestCase):
             ("delete", "api:delete_email", ["me"]),
             ("post", "api:send_confirm_email", ["me"]),
             ("put", "api:update_notifications", ["me"]),
+            ("put", "api:update_user_notification_alerts", ["me"]),
             ("get", "api:generate_recovery_codes", []),
             ("post", "api:set_recovery_codes", []),
             ("post", "api:setup_wizard_set_token", []),
@@ -530,6 +531,14 @@ class AccountRoutesTokenTestCase(GlitchTestCase):
                 self.assertEqual(res.status_code, 403)
                 # CSRF rejections are 403 too; the message shows the token was refused.
                 self.assertIn("API tokens", res.json()["detail"])
+
+    def test_session_works_with_a_proxy_bearer_header(self):
+        self.client.force_login(self.user)
+        res = self.client.get(
+            reverse("api:generate_recovery_codes"),
+            HTTP_AUTHORIZATION="Bearer proxy.jwt.value",
+        )
+        self.assertEqual(res.status_code, 200)
 
     def test_api_token_can_read(self):
         token = baker.make("api_tokens.APIToken", user=self.user, scopes=0)

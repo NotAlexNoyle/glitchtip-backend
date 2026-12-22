@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from django.conf import settings
 from django.contrib.auth import SESSION_KEY
 from django.contrib.auth.models import AnonymousUser
 from django.http import HttpRequest
@@ -42,7 +43,12 @@ class SessionOnlyAuth(SessionAuth):
     def __call__(self, request: HttpRequest) -> Any | None:
         # Runs before the CSRF check, which would answer a token's POST with "CSRF check Failed".
         scheme = request.headers.get("Authorization", "").split(" ", 1)[0]
-        if scheme.lower() == "bearer":
+        # A request with a session cookie goes on to the session and CSRF checks:
+        # an auth proxy may add its own bearer header to a browser's requests.
+        if (
+            scheme.lower() == "bearer"
+            and settings.SESSION_COOKIE_NAME not in request.COOKIES
+        ):
             raise HttpError(
                 403, "API tokens can't manage the account. Sign in to do this."
             )

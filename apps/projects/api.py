@@ -10,6 +10,7 @@ from ninja.pagination import paginate
 from apps.shared.types import MeID
 from apps.teams.models import Team
 from apps.teams.schema import ProjectOrganizationTeamSchema, ProjectTeamSchema
+from glitchtip.api.authentication import SessionOnlyAuth
 from glitchtip.api.permissions import (
     AuthHttpRequest,
     OrgScopedHttpRequest,
@@ -337,7 +338,11 @@ async def user_notification_alerts(request: AuthHttpRequest, user_id: MeID):
     return data
 
 
-@router.put("/users/{slug:user_id}/notifications/alerts/", response={204: None})
+@router.put(
+    "/users/{slug:user_id}/notifications/alerts/",
+    response={204: None},
+    auth=SessionOnlyAuth(),
+)
 async def update_user_notification_alerts(
     request: AuthHttpRequest, user_id: MeID, payload: StrKeyIntValue
 ):
