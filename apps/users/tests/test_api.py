@@ -7,7 +7,7 @@ from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
 from allauth.mfa.totp.internal.auth import format_hotp_value, hotp_value
 from allauth_async.mfa.adapter import AsyncDefaultMFAAdapter
 from django.core import mail
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from model_bakery import baker
 
@@ -496,3 +496,61 @@ class UsersTestCase(GlitchTestCase):
             user=self.user, type=Authenticator.Type.RECOVERY_CODES
         )
         self.assertEqual(RecoveryCodes(authenticator).generate_codes(), previewed)
+
+
+class AccountRoutesTokenTestCase(GlitchTestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.create_user()
+
+    def test_api_token_refused(self):
+        token = baker.make("api_tokens.APIToken", user=self.user, scopes=0)
+        client = Client(enforce_csrf_checks=True)
+        auth_headers = {"HTTP_AUTHORIZATION": f"Bearer {token.token}"}
+        routes = [
+            ("put", "api:update_user", ["me"]),
+            ("post", "api:create_email", ["me"]),
+            ("put", "api:set_email_as_primary", ["me"]),
+            ("delete", "api:delete_email", ["me"]),
+            ("post", "api:send_confirm_email", ["me"]),
+            ("put", "api:update_notifications", ["me"]),
+            ("put", "api:update_user_notification_alerts", ["me"]),
+            ("get", "api:generate_recovery_codes", []),
+            ("post", "api:set_recovery_codes", []),
+            ("post", "api:setup_wizard_set_token", []),
+            ("delete", "api:delete_user", ["me"]),
+        ]
+        for method, name, args in routes:
+            with self.subTest(route=name):
+                res = getattr(client, method)(
+                    reverse(name, args=args),
+                    {},
+                    content_type="application/json",
+                    **auth_headers,
+                )
+                self.assertEqual(res.status_code, 403)
+                # CSRF rejections are 403 too; the message shows the token was refused.
+                self.assertIn("API tokens", res.json()["detail"])
+
+    def test_session_works_with_a_proxy_bearer_header(self):
+        self.client.force_login(self.user)
+        res = self.client.get(
+            reverse("api:generate_recovery_codes"),
+            HTTP_AUTHORIZATION="Bearer proxy.jwt.value",
+        )
+        self.assertEqual(res.status_code, 200)
+
+    def test_api_token_can_read(self):
+        token = baker.make("api_tokens.APIToken", user=self.user, scopes=0)
+        for name, args in [
+            ("api:list_users", []),
+            ("api:get_user", ["me"]),
+            ("api:list_emails", ["me"]),
+            ("api:get_notifications", ["me"]),
+        ]:
+            with self.subTest(route=name):
+                res = self.client.get(
+                    reverse(name, args=args),
+                    HTTP_AUTHORIZATION=f"Bearer {token.token}",
+                )
+                self.assertEqual(res.status_code, 200)

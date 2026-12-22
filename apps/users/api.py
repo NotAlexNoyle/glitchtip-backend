@@ -16,7 +16,12 @@ from ninja.pagination import paginate
 from apps.organizations_ext.models import OrganizationOwner
 from apps.organizations_ext.utils import is_member_guard_violation
 from apps.shared.types import MeID
-from glitchtip.api.authentication import AuthHttpRequest
+from glitchtip.api.authentication import (
+    AuthHttpRequest,
+    SessionAuth,
+    SessionOnlyAuth,
+    TokenAuth,
+)
 
 from .models import User
 from .schema import (
@@ -30,7 +35,9 @@ from .schema import (
     UserSchema,
 )
 
-router = Router()
+router = Router(auth=SessionOnlyAuth())
+# API clients read the current user with a token; only changes need a session.
+READ_AUTH = [TokenAuth(), SessionAuth()]
 
 
 """
@@ -67,7 +74,7 @@ def get_email_queryset(user_id: int, verified: bool = False):
     return qs
 
 
-@router.get("/users/", response=list[UserSchema], by_alias=True)
+@router.get("/users/", response=list[UserSchema], by_alias=True, auth=READ_AUTH)
 @paginate
 async def list_users(request: AuthHttpRequest, response: HttpResponse):
     """
@@ -77,7 +84,12 @@ async def list_users(request: AuthHttpRequest, response: HttpResponse):
     return get_user_queryset(user_id=request.auth.user_id, add_details=True)
 
 
-@router.get("/users/{slug:user_id}/", response=UserDetailSchema, by_alias=True)
+@router.get(
+    "/users/{slug:user_id}/",
+    response=UserDetailSchema,
+    by_alias=True,
+    auth=READ_AUTH,
+)
 async def get_user(request: AuthHttpRequest, user_id: MeID):
     user_id = request.auth.user_id
     return await aget_object_or_404(get_user_queryset(user_id, add_details=True))
@@ -140,7 +152,10 @@ async def update_user(request: AuthHttpRequest, user_id: MeID, payload: UserIn):
 
 
 @router.get(
-    "/users/{slug:user_id}/emails/", response=list[EmailAddressSchema], by_alias=True
+    "/users/{slug:user_id}/emails/",
+    response=list[EmailAddressSchema],
+    by_alias=True,
+    auth=READ_AUTH,
 )
 async def list_emails(request: AuthHttpRequest, user_id: MeID):
     if user_id != request.auth.user_id and user_id != "me":
@@ -230,6 +245,7 @@ async def send_confirm_email(
     "/users/{slug:user_id}/notifications/",
     response=UserNotificationsSchema,
     by_alias=True,
+    auth=READ_AUTH,
 )
 async def get_notifications(request: AuthHttpRequest, user_id: MeID):
     user_id = request.auth.user_id
