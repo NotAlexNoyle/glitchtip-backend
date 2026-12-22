@@ -36,6 +36,7 @@ from apps.difs.stacktrace_processor import (
 )
 from apps.difs.tasks import (
     ChecksumMismatched,
+    FileTooLarge,
     difs_create_difs,
     difs_create_file_from_chunks,
     resolve_event_stacktraces,
@@ -690,6 +691,16 @@ class DifsTasksTestCase(GlitchTestCase):
         file = File.objects.filter(checksum=checksum).first()
         self.assertEqual(file.blob_id, fileblob.id)
         self.assertEqual(FileBlob.objects.filter(checksum=checksum).count(), 1)
+
+    def test_difs_create_file_from_chunks_repeated_chunk_counts_toward_limit(self):
+        fileblob = self.create_file_blob("1", "aaaa")
+        FileBlob.objects.filter(pk=fileblob.pk).update(size=4)
+        checksum = sha1(b"aaaa" * 3).hexdigest()
+        with (
+            patch("apps.difs.tasks.MAX_FILE_SIZE", 10),
+            self.assertRaises(FileTooLarge),
+        ):
+            difs_create_file_from_chunks("a", checksum, [fileblob.checksum] * 3)
 
     def test_difs_create_file_from_chunks_missing_chunk(self):
         fileblob = self.create_file_blob("1", "aaa")

@@ -138,6 +138,20 @@ class ArtifactBundleAssembleTests(GlitchTipTestCaseMixin, TestCase):
         self.assertEqual(await DebugSymbolBundle.objects.acount(), 1)
         self.assertFalse(await File.objects.filter(name="orphan.js").aexists())
 
+    def test_repeated_chunk_counts_toward_the_size_limit(self):
+        chunk = FileBlob.objects.create(
+            blob=SimpleUploadedFile("a", b"aaaa"),
+            size=4,
+            checksum=sha1(b"aaaa").hexdigest(),
+        )
+        checksum = sha1(b"aaaa" * 3).hexdigest()
+        with patch("apps.files.assemble.MAX_FILE_SIZE", 10):
+            assemble_artifacts(self.organization, None, checksum, [chunk.checksum] * 3)
+        self.assertEqual(
+            get_assemble_status(AssembleTask.ARTIFACTS, self.organization.pk, checksum),
+            (ChunkFileState.ERROR, "File exceeds maximum size"),
+        )
+
     async def test_skipped_source_map_still_referenced_is_kept(self):
         """A skipped artifact that another bundle points at must survive.
 
