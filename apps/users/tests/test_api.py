@@ -508,15 +508,11 @@ class AccountRoutesTokenTestCase(GlitchTestCase):
         client = Client(enforce_csrf_checks=True)
         auth_headers = {"HTTP_AUTHORIZATION": f"Bearer {token.token}"}
         routes = [
-            ("get", "api:list_users", []),
-            ("get", "api:get_user", ["me"]),
             ("put", "api:update_user", ["me"]),
-            ("get", "api:list_emails", ["me"]),
             ("post", "api:create_email", ["me"]),
             ("put", "api:set_email_as_primary", ["me"]),
             ("delete", "api:delete_email", ["me"]),
             ("post", "api:send_confirm_email", ["me"]),
-            ("get", "api:get_notifications", ["me"]),
             ("put", "api:update_notifications", ["me"]),
             ("get", "api:generate_recovery_codes", []),
             ("post", "api:set_recovery_codes", []),
@@ -534,3 +530,18 @@ class AccountRoutesTokenTestCase(GlitchTestCase):
                 self.assertEqual(res.status_code, 403)
                 # CSRF rejections are 403 too; the message shows the token was refused.
                 self.assertIn("API tokens", res.json()["detail"])
+
+    def test_api_token_can_read(self):
+        token = baker.make("api_tokens.APIToken", user=self.user, scopes=0)
+        for name, args in [
+            ("api:list_users", []),
+            ("api:get_user", ["me"]),
+            ("api:list_emails", ["me"]),
+            ("api:get_notifications", ["me"]),
+        ]:
+            with self.subTest(route=name):
+                res = self.client.get(
+                    reverse(name, args=args),
+                    HTTP_AUTHORIZATION=f"Bearer {token.token}",
+                )
+                self.assertEqual(res.status_code, 200)
