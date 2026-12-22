@@ -11,9 +11,9 @@ import re
 MAX_DESCRIPTION_LENGTH = 500
 
 # Match single-quoted strings (including escaped quotes inside). An unclosed
-# string runs to the end: failing there instead would retry from every quote,
-# which is quadratic on client-supplied text.
-_STRING_LITERAL_RE = re.compile(r"'(?:[^'\\]|\\.?)*+(?:'|\Z)", re.DOTALL)
+# string matches too, with an empty group 1, and is left as it is: failing there
+# would retry from every quote, which is quadratic on client-supplied text.
+_STRING_LITERAL_RE = re.compile(r"'(?:[^'\\]|\\.?)*+('|\Z)", re.DOTALL)
 
 # Match numeric literals (integers and floats) that aren't part of identifiers
 _NUMERIC_LITERAL_RE = re.compile(r"\b\d+(?:\.\d+)?\b")
@@ -36,7 +36,7 @@ _HEX_PATH_RE = re.compile(r"/[0-9a-f]{32,}(?=/|$)", re.IGNORECASE)
 
 def parameterize_sql(desc: str) -> str:
     """Replace string and numeric literals in SQL with %s."""
-    result = _STRING_LITERAL_RE.sub("%s", desc)
+    result = _STRING_LITERAL_RE.sub(lambda m: "%s" if m[1] else m[0], desc)
     result = _NUMERIC_LITERAL_RE.sub("%s", result)
     result = _IN_COLLAPSE_RE.sub("IN (%s)", result)
     return result

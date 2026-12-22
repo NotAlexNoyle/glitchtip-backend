@@ -96,4 +96,10 @@ class ParameterizeDescriptionTestCase(TestCase):
         start = time.process_time()
         result = parameterize_description("db", "SELECT '" + "\\'" * 50_000)
         self.assertLess(time.process_time() - start, 2)
-        self.assertEqual(result, "SELECT %s")
+        self.assertTrue(result.startswith("SELECT '"))
+
+    def test_backslash_escape_clause_keeps_the_rest_of_the_query(self):
+        self.assertEqual(
+            parameterize_sql(r"a LIKE 'x' ESCAPE '\' ORDER BY c LIMIT 5"),
+            r"a LIKE %s ESCAPE '\' ORDER BY c LIMIT %s",
+        )

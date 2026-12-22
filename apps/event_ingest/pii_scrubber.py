@@ -164,7 +164,8 @@ _PRIVATE_KEY_RE = re.compile(
     re.DOTALL,
 )
 
-_EMAIL_RE = re.compile(r"(?<![\w.+-])[\w.+-]++@[\w-]+\.[\w.-]+\b")
+# Matches any run of address characters; group 1 is set when it is an address.
+_EMAIL_RE = re.compile(r"[\w.+-]++(@[\w-]+\.[\w.-]+\b)?")
 
 # Separators stripped when normalizing a key for comparison, so that
 # ``X-Api-Key``, ``api_key`` and ``apikey`` all collapse to one form.
@@ -338,7 +339,9 @@ class Scrubber:
         if self.config.scrub_credit_cards:
             value = _CARD_RE.sub(self._maybe_redact_card, value)
         if self.config.scrub_emails:
-            value = _EMAIL_RE.sub(self._replace, value)
+            value = _EMAIL_RE.sub(
+                lambda m: self.config.placeholder if m[1] else m[0], value
+            )
         return value
 
     def _replace(self, _match: re.Match) -> str:

@@ -305,6 +305,11 @@ class WorstCaseTimeTests(SimpleTestCase):
                 s.scrub_event({"extra": {"note": value}})
                 self.assertLess(time.process_time() - start, 2)
 
+    def test_adjacent_emails_are_both_redacted(self):
+        event = {"extra": {"note": "to=ann@example.com+bob@example.com"}}
+        scrubber(scrub_emails=True).scrub_event(event)
+        self.assertEqual(event["extra"]["note"], f"to={PLACEHOLDER}{PLACEHOLDER}")
+
     def test_truncated_private_key_is_redacted(self):
         event = {"extra": {"note": "key: -----BEGIN RSA PRIVATE KEY-----\nSECRET"}}
         scrubber().scrub_event(event)
