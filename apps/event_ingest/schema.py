@@ -40,6 +40,7 @@ from ..shared.schema.exception import (
 from ..shared.schema.threads import ValueEventThread
 from ..shared.schema.user import EventUser
 from ..shared.schema.utils import report_error_on_fail
+from .message_format import MAX_FORMATTED_LENGTH, format_message
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +87,7 @@ TruncatedStr = Annotated[str, WrapValidator(truncate_on_error)]
 
 
 class EventMessage(LaxIngestSchema):
-    formatted: TruncatedStr = Field(max_length=8192, default="")
+    formatted: TruncatedStr = Field(max_length=MAX_FORMATTED_LENGTH, default="")
     message: str | None = None
     params: list[CoercedStr | None] | dict[str, CoercedStr | None] | None = None
 
@@ -96,18 +97,9 @@ class EventMessage(LaxIngestSchema):
         When the EventMessage formatted string is not set,
         attempt to set it based on message and params interpolation
         """
-        if not self.formatted and self.message:
-            params = self.params
-            if isinstance(params, list) and params:
-                formatted_params = tuple(
-                    int(p) if isinstance(p, str) and p.isdigit() else p for p in params
-                )
-                try:
-                    self.formatted = self.message % tuple(formatted_params)[:8192]
-                except TypeError:
-                    pass
-            elif isinstance(params, dict):
-                self.formatted = self.message.format(**params)[:8192]
+        params = self.params
+        if not self.formatted and self.message and (params or params == {}):
+            self.formatted = format_message(self.message, params) or ""
         return self
 
 
