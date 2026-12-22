@@ -522,23 +522,31 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
         )
 
     @mock_aiohttp()
-    def test_view_limits_the_total_size_of_responses(self, m):
-        """The limit covers the import, so it can't be split over responses."""
+    def test_view_limits_the_size_of_responses(self, m):
+        """Neither one list nor all of them together may pass their limit."""
         self.log_in()
-        padding = {"padding": "x" * 600}
-        self.set_mocks(
-            m,
-            org_users=[{**test_org_user, **padding}],
-            project={**test_project, **padding},
-        )
-        with mock.patch("apps.importer.importer.MAX_WEB_IMPORT_BYTES", 1000):
-            res = self.post_import()
-        self.assertEqual(res.status_code, 400)
-        self.assertFalse(
-            Project.objects.filter(
-                organization=self.organization, slug=test_project["slug"]
-            ).exists()
-        )
+        small, large = {"padding": "x" * 1000}, {"padding": "x" * 2000}
+        for user_padding, project_padding, limit in [
+            (small, large, "MAX_WEB_LIST_BYTES"),
+            (small, small, "MAX_WEB_IMPORT_BYTES"),
+        ]:
+            with (
+                self.subTest(limit=limit),
+                mock.patch(f"apps.importer.importer.{limit}", 1500),
+            ):
+                self.set_mocks(
+                    m,
+                    org_users=[{**test_org_user, **user_padding}],
+                    project={**test_project, **project_padding},
+                )
+                res = self.post_import()
+                self.assertEqual(res.status_code, 400)
+                self.assertIn("too large", res.json()["detail"])
+                self.assertFalse(
+                    Project.objects.filter(
+                        organization=self.organization, slug=test_project["slug"]
+                    ).exists()
+                )
 
     @mock_aiohttp()
     def test_view_reports_a_response_that_is_not_json(self, m):

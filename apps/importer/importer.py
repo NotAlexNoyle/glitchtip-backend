@@ -31,9 +31,11 @@ from glitchtip.ssrf_protection import (
 from .exceptions import ImporterException
 
 MAX_IMPORTER_PAGES = 100
-# Decompressed bytes one web import may read, over all its responses. Parsed
-# JSON can take many times its size in memory.
-MAX_WEB_IMPORT_BYTES = 10 * 1024 * 1024
+# Decompressed bytes a web import may read. The list limit bounds memory: a list
+# is held whole, and parsed JSON can take many times its size. The import limit
+# bounds the work, since every team adds a list of its members.
+MAX_WEB_LIST_BYTES = 10 * 1024 * 1024
+MAX_WEB_IMPORT_BYTES = 50 * 1024 * 1024
 
 
 # Web imports match rows inside the importing org and never take the remote's ids.
@@ -117,7 +119,8 @@ class GlitchTipImporter:
         self.resources = SCOPED_RESOURCES
         self.max_role = OrganizationUserRole.OWNER
         self.created_project_slugs: set[str] = set()
-        self.bytes_read = 0
+        self.import_bytes = 0
+        self.list_bytes = 0
         self.organization_url = reverse(
             "api:get_organization", args=[self.organization_slug]
         )
@@ -149,11 +152,15 @@ class GlitchTipImporter:
         """
         body = bytearray()
         while chunk := await res.content.read(64 * 1024):
-            self.bytes_read += len(chunk)
-            if self.resources.scoped and self.bytes_read > MAX_WEB_IMPORT_BYTES:
+            self.list_bytes += len(chunk)
+            self.import_bytes += len(chunk)
+            if self.resources.scoped and (
+                self.list_bytes > MAX_WEB_LIST_BYTES
+                or self.import_bytes > MAX_WEB_IMPORT_BYTES
+            ):
                 raise ImporterException(
-                    f"The import is over {MAX_WEB_IMPORT_BYTES // 1024**2} MB. "
-                    "Ask a server administrator to run it with manage.py import."
+                    "This organization is too large to import here. "
+                    "Contact your server's administrator or support."
                 )
             body += chunk
         try:
@@ -165,6 +172,7 @@ class GlitchTipImporter:
 
     async def get(self, url: str):
         data = []
+        self.list_bytes = 0
         next_url = url
         seen_urls = {url}
         pages_fetched = 0
