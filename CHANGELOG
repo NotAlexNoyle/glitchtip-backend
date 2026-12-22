@@ -1,6 +1,14 @@
-# Unreleased
+# 7.0.3
 
+- Security: Fix a flaw in the organization import API that let an organization admin, importing from a server they control, write members, projects and teams into other organizations on the same instance. Upgrade promptly if people you don't trust can create or administer an organization.
+- Security: An import started through the API stops when one list from the remote server is over 10 MB, or all of them together over 50 MB. A small compressed response could expand until the process ran out of memory. `manage.py import` has no limit.
+- Security: The importer no longer sends the remote server's auth token to another host when that server redirects or paginates to one.
 - Security: API tokens can no longer change their owner's account. Any token, even one without scopes, could change the profile, email addresses, notification settings and recovery codes, or delete the account. These routes under `/api/0/users/`, `/api/0/generate-recovery-codes/` and `/api/0/wizard-set-token/` now need a signed-in session and answer a token with 403. Tokens can still read `/api/0/users/me/`, its email addresses and its notification settings.
+- Security: An event's message template can no longer make GlitchTip allocate an arbitrary amount of memory. Anyone with a project's DSN could do this with one small event. A template that doesn't match its params, or that uses conversions or format options such as `{name!r}` or `{name:>10}`, is now shown as sent.
+- Security: An organization invite link can no longer be altered to accept another organization's pending invite. **Invite links sent before this upgrade stop working; send those invites again.**
+- Security: The size limit on assembled uploads counts a chunk each time it is listed, and applies to debug files too. A small upload could fill the worker's disk.
+- Security: Long function names, span descriptions and scrubbed text built to be slow to parse no longer hold up event processing, and a deeply nested function name no longer fails it.
+- Change: When scrubbing is on, a private key with no END line is redacted to the end of the text. It was left in place.
 - Security: Alert recipient credentials (webhook URLs and a Zulip bot's email and API key) are shown only to callers who can edit the alert. Members and read-only API tokens got them from the alert list and the MCP alert tool (#545).
 - Fix: A NUL character in a search or filter no longer fails the request with a server error. PostgreSQL can't store or compare NUL, so the database driver now replaces it with U+FFFD (`�`), in searches and in stored values.
 
