@@ -1,5 +1,6 @@
+import json
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 import tablib
@@ -8,6 +9,7 @@ from django.conf import settings
 from django.db.models import Q
 from django.db.models.functions import Lower
 from django.urls import reverse
+from import_export.resources import ModelResource
 
 from apps.organizations_ext.constants import OrganizationUserRole
 from apps.organizations_ext.models import OrganizationUser
@@ -29,6 +31,11 @@ from glitchtip.ssrf_protection import (
 from .exceptions import ImporterException
 
 MAX_IMPORTER_PAGES = 100
+# Decompressed bytes a web import may read. The list limit bounds memory: a list
+# is held whole, and parsed JSON can take many times its size. The import limit
+# bounds the work, since every team adds a list of its members.
+MAX_WEB_LIST_BYTES = 10 * 1024 * 1024
+MAX_WEB_IMPORT_BYTES = 50 * 1024 * 1024
 
 
 # Web imports match rows inside the importing org and never take the remote's ids.
@@ -69,6 +76,25 @@ SCOPED_RESOURCES = ImportResources(
 )
 
 
+def import_rows(resource: ModelResource, rows: list[dict]) -> None:
+    """Import rows, reading every value by its key.
+
+    Don't assign to ``Dataset.dict`` instead. It takes the headers from the first
+    row and the values of later rows by position, so a remote that reorders a
+    row's keys could put its own value under any column, organization included.
+    """
+    # A column no row has is left out: present but null would overwrite.
+    columns = [
+        field.column_name
+        for field in resource.get_import_fields()
+        if any(field.column_name in row for row in rows)
+    ]
+    dataset = tablib.Dataset(headers=columns)
+    for row in rows:
+        dataset.append([row.get(column) for column in columns])
+    resource.import_data(dataset, raise_errors=True)
+
+
 class GlitchTipImporter:
     """
     Generic importer tool to use with cli or web
@@ -93,6 +119,8 @@ class GlitchTipImporter:
         self.resources = SCOPED_RESOURCES
         self.max_role = OrganizationUserRole.OWNER
         self.created_project_slugs: set[str] = set()
+        self.import_bytes = 0
+        self.list_bytes = 0
         self.organization_url = reverse(
             "api:get_organization", args=[self.organization_slug]
         )
@@ -116,8 +144,35 @@ class GlitchTipImporter:
         await self.import_projects()
         await self.import_teams()
 
+    async def read_json(self, res: aiohttp.ClientResponse):
+        """Decode a response, without holding more of it than an import may read.
+
+        ``res.json()`` reads the whole body first, and a small compressed body
+        can expand to any size.
+        """
+        body = bytearray()
+        while chunk := await res.content.read(64 * 1024):
+            self.list_bytes += len(chunk)
+            self.import_bytes += len(chunk)
+            if self.resources.scoped and (
+                self.list_bytes > MAX_WEB_LIST_BYTES
+                or self.import_bytes > MAX_WEB_IMPORT_BYTES
+            ):
+                raise ImporterException(
+                    "This organization is too large to import here. "
+                    "Contact your server's administrator or support."
+                )
+            body += chunk
+        try:
+            return json.loads(body)
+        except (ValueError, RecursionError) as err:
+            raise ImporterException(
+                f"The remote server answered {res.status} without valid JSON"
+            ) from err
+
     async def get(self, url: str):
         data = []
+        self.list_bytes = 0
         next_url = url
         seen_urls = {url}
         pages_fetched = 0
@@ -131,7 +186,7 @@ class GlitchTipImporter:
                     headers=self.headers,
                     allow_private=allow_private,
                 ) as res:
-                    response_data = await res.json()
+                    response_data = await self.read_json(res)
                     if not isinstance(response_data, list):
                         if data:
                             raise ImporterException(
@@ -194,19 +249,16 @@ class GlitchTipImporter:
         whether the difference was a misconfigured proxy or a hostile remote
         trying to collect the token.
         """
-        parsed = urlparse(link_url)
-        path_and_query = parsed.path
-        if parsed.query:
-            path_and_query = f"{path_and_query}?{parsed.query}"
-        return urljoin(current_url, path_and_query)
+        current = urlsplit(current_url)
+        link = urlsplit(link_url)
+        # Not urljoin: it reads a path starting with "//" as another host.
+        return urlunsplit((current.scheme, current.netloc, link.path, link.query, ""))
 
     async def import_organization(self):
         resource = OrganizationResource()
         data = await self.get(self.url + self.organization_url)
         self.organization_id = data["id"]  # TODO unsafe for web usage
-        dataset = tablib.Dataset()
-        dataset.dict = [data]
-        await sync_to_async(resource.import_data)(dataset, raise_errors=True)
+        await sync_to_async(import_rows)(resource, [data])
 
     async def import_organization_users(self):
         resource = self.resources.org_user()
@@ -224,9 +276,7 @@ class GlitchTipImporter:
                 {k: v for k, v in user.items() if k in ["id", "email", "name"]}
                 for user in users_list
             ]
-            dataset = tablib.Dataset()
-            dataset.dict = users
-            await sync_to_async(user_resource.import_data)(dataset, raise_errors=True)
+            await sync_to_async(import_rows)(user_resource, users)
             # Resolve every imported user in one query. The rows were just
             # written above, so look them up by the email the remote reported
             # rather than trusting its primary keys.
@@ -246,9 +296,7 @@ class GlitchTipImporter:
                 org_user["user"] = user_ids_by_email.get(org_user["user"]["email"])
             else:
                 org_user["user"] = None
-        dataset = tablib.Dataset()
-        dataset.dict = org_users
-        await sync_to_async(resource.import_data)(dataset, raise_errors=True)
+        await sync_to_async(import_rows)(resource, org_users)
 
     def members_by_email(self, emails: list[str | None]):
         """This org's members whose invite or account email matches, ignoring case."""
@@ -311,11 +359,7 @@ class GlitchTipImporter:
             self.created_project_slugs = {project["slug"] for project in projects}
         for project in projects:
             project["organization"] = self.organization_id
-        dataset = tablib.Dataset()
-        dataset.dict = projects
-        await sync_to_async(self.resources.project().import_data)(
-            dataset, raise_errors=True
-        )
+        await sync_to_async(import_rows)(self.resources.project(), projects)
         # Web-imported projects get new ids, so their DSNs change regardless;
         # each keeps the fresh key it was created with.
         if not self.resources.scoped:
@@ -337,11 +381,7 @@ class GlitchTipImporter:
                 project_keys.append(key)
         if not project_keys:
             return
-        dataset = tablib.Dataset()
-        dataset.dict = project_keys
-        await sync_to_async(ProjectKeyResource().import_data)(
-            dataset, raise_errors=True
-        )
+        await sync_to_async(import_rows)(ProjectKeyResource(), project_keys)
 
     async def import_teams(self):
         resource = self.resources.team()
@@ -382,9 +422,7 @@ class GlitchTipImporter:
                     ).values_list("pk", flat=True)
                 ]
             )
-        dataset = tablib.Dataset()
-        dataset.dict = teams
-        await sync_to_async(resource.import_data)(dataset, raise_errors=True)
+        await sync_to_async(import_rows)(resource, teams)
 
     async def check_auth(self):
         allow_private = settings.GLITCHTIP_ALLOW_PRIVATE_IPS
@@ -398,6 +436,6 @@ class GlitchTipImporter:
                 allow_private=allow_private,
             ) as res,
         ):
-            data = await res.json()
-            if res.status != 200 or not data["user"]:
+            data = await self.read_json(res)
+            if res.status != 200 or not isinstance(data, dict) or not data.get("user"):
                 raise ImporterException("Bad auth token")

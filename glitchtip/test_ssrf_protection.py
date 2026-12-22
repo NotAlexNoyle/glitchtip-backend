@@ -257,6 +257,33 @@ class RequestWithValidatedRedirectsTests(SimpleTestCase):
             [("GET", "https://start.example/"), ("GET", "https://final.example/ok")],
         )
 
+    def test_credentials_stay_with_their_origin(self):
+        for start, location, kept in (
+            ("https://a.example/", "/other", True),
+            ("http://a.example/", "https://a.example/", True),
+            ("https://a.example/", "https://b.example/", False),
+            ("https://a.example/", "http://a.example/", False),
+            ("https://a.example/", "https://a.example:8443/", False),
+        ):
+            with self.subTest(start=start, location=location):
+                session = mock.Mock()
+                session.request = mock.AsyncMock(
+                    side_effect=[
+                        FakeResponse(302, {"Location": location}),
+                        # Coming back must not bring the credentials back.
+                        FakeResponse(302, {"Location": start}),
+                        FakeResponse(200),
+                    ]
+                )
+                headers = {"authorization": "Bearer t", "X-Other": "1"}
+                self._run(session, "GET", start, headers=headers)
+                sent = [c.kwargs["headers"] for c in session.request.call_args_list]
+                self.assertIn("authorization", sent[0])
+                self.assertEqual("authorization" in sent[1], kept)
+                if not kept:
+                    self.assertNotIn("authorization", sent[2])
+                self.assertEqual(sent[2]["X-Other"], "1")
+
     def test_302_downgrades_post_to_get(self):
         session = FakeSession(
             [

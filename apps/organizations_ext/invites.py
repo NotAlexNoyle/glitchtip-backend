@@ -7,8 +7,12 @@ REGISTRATION_TIMEOUT_DAYS = getattr(settings, "REGISTRATION_TIMEOUT_DAYS", 15)
 
 
 class InvitationTokenGenerator(PasswordResetTokenGenerator):
+    key_salt = "apps.organizations_ext.invites.InvitationTokenGenerator"
+
     def _make_hash_value(self, user, timestamp):
-        return str(user.pk) + str(timestamp)
+        # The separator matters: without it, invite 12 at time 3... and invite
+        # 1 at time 23... sign the same text, so one link opens the other.
+        return f"{user.pk}|{timestamp}"
 
     def check_token(self, user, token):
         """

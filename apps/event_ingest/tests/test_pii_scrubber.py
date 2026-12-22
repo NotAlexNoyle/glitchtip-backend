@@ -1,3 +1,5 @@
+import time
+
 from django.test import SimpleTestCase
 
 from ..pii_scrubber import (
@@ -291,6 +293,27 @@ class ValuePatternTests(SimpleTestCase):
         event = {"message": "failed for 4111111111111111"}
         s.scrub_event(event)
         self.assertNotIn("4111111111111111", event["message"])
+
+
+class WorstCaseTimeTests(SimpleTestCase):
+    def test_text_that_almost_matches_is_scanned_once(self):
+        # Quadratic patterns took over 10 seconds on each of these.
+        s = scrubber(scrub_emails=True)
+        for value in ("a." * 60_000, "-----BEGIN PRIVATE KEY-----" * 15_000):
+            with self.subTest(value=value[:20]):
+                start = time.process_time()
+                s.scrub_event({"extra": {"note": value}})
+                self.assertLess(time.process_time() - start, 2)
+
+    def test_adjacent_emails_are_both_redacted(self):
+        event = {"extra": {"note": "to=ann@example.com+bob@example.com"}}
+        scrubber(scrub_emails=True).scrub_event(event)
+        self.assertEqual(event["extra"]["note"], f"to={PLACEHOLDER}{PLACEHOLDER}")
+
+    def test_truncated_private_key_is_redacted(self):
+        event = {"extra": {"note": "key: -----BEGIN RSA PRIVATE KEY-----\nSECRET"}}
+        scrubber().scrub_event(event)
+        self.assertEqual(event["extra"]["note"], f"key: {PLACEHOLDER}")
 
 
 class ConfigTests(SimpleTestCase):

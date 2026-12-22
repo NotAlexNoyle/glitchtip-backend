@@ -23,7 +23,12 @@ from apps.event_ingest.schema import (
     NativeDebugImage,
     ProguardDebugImage,
 )
-from apps.files.assemble import AssembleTask, ChunkFileState, set_assemble_status
+from apps.files.assemble import (
+    MAX_FILE_SIZE,
+    AssembleTask,
+    ChunkFileState,
+    set_assemble_status,
+)
 from apps.files.models import File, FileBlob
 from apps.projects.models import Project
 from apps.shared.schema.exception import StackTraceFrame
@@ -37,6 +42,10 @@ def getLogger():
 
 
 class ChecksumMismatched(Exception):
+    pass
+
+
+class FileTooLarge(Exception):
     pass
 
 
@@ -66,6 +75,9 @@ async def difs_assemble(project_id, name, checksum, chunks, debug_id):
     except ChecksumMismatched:
         getLogger().error("difs_assemble: Checksum mismatched: %s", name)
         await _assemble_failed(project_id, checksum, "checksum mismatch")
+    except FileTooLarge:
+        getLogger().warning("difs_assemble: file exceeds maximum size: %s", name)
+        await _assemble_failed(project_id, checksum, "file exceeds maximum size")
     except UnsupportedFile:
         getLogger().warning("difs_assemble: unsupported debug file: %s", name)
         await _assemble_failed(
@@ -391,6 +403,9 @@ def difs_create_file_from_chunks(name, checksum, chunks):
         # A chunk is missing; the file cannot be assembled.
         raise ChecksumMismatched()
     ordered_blobs = [blobs_by_checksum[c] for c in chunks]
+    # A chunk can be listed more than once, so a small upload can name a huge file.
+    if sum(blob.size or 0 for blob in ordered_blobs) > MAX_FILE_SIZE:
+        raise FileTooLarge()
 
     # GlitchTip's File model points at a single FileBlob, so a multi-chunk file
     # must be concatenated into one combined blob. Stream the chunks in order

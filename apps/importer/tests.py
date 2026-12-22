@@ -1,3 +1,5 @@
+from unittest import mock
+
 from asgiref.sync import sync_to_async
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -114,6 +116,14 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
         data = await self.importer.get(first_url)
 
         self.assertEqual(data, [{"id": "1"}, {"id": "2"}])
+
+    def test_rebase_url_keeps_the_origin(self):
+        self.assertEqual(
+            self.importer.rebase_url(
+                "https://example.com/api/?a=1", "https://example.com//bad.example.com/x"
+            ),
+            "https://example.com//bad.example.com/x",
+        )
 
     @mock_aiohttp()
     async def test_get_follows_link_built_from_a_foreign_url_prefix(self, m):
@@ -327,6 +337,53 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
         )
 
     @mock_aiohttp()
+    def test_view_reads_values_by_key_not_position(self, m):
+        """A row with reordered keys can't move its values into other columns."""
+        other_org = baker.make("organizations_ext.Organization")
+        self.log_in()
+        self.org_user.role = OrganizationUserRole.MANAGER
+        self.org_user.save()
+        org_id = other_org.id
+        # In each second row, the remote's values sit where the first row has
+        # the columns the importer sets itself.
+        members = [
+            {
+                "user": None,
+                "organization": 0,
+                "role": "member",
+                "email": "a@example.com",
+            }
+            | {"x": 0, "y": 0, "z": 0},
+            {"x": self.user.id, "y": org_id, "z": 3, "email": "b@example.com"}
+            | {"user": None, "organization": 0, "role": "member"},
+        ]
+        projects = [
+            {"slug": "one", "name": "one", "organization": 0, "x": 0},
+            {"slug": "two", "name": "two", "x": org_id, "organization": 0},
+        ]
+        teams = [
+            {"slug": "a", "organization": 0, "projects": [], "x": 0},
+            {"slug": "b", "x": org_id, "projects": [], "organization": 0},
+        ]
+        m.get(self.url + "/api/0/", payload={"user": {"username": "foo"}})
+        m.get(self.url + self.importer.organization_users_url, payload=members)
+        m.get(self.url + self.importer.projects_url, payload=projects)
+        m.get(self.url + self.importer.teams_url, payload=teams)
+        for team in teams:
+            m.get(self.url + f"/api/0/teams/org/{team['slug']}/members/", payload=[])
+
+        self.assertEqual(self.post_import().status_code, 200)
+
+        for model in (OrganizationUser, Project, Team):
+            with self.subTest(model=model.__name__):
+                self.assertFalse(model.objects.filter(organization=other_org).exists())
+        member = OrganizationUser.objects.get(
+            organization=self.organization, email="b@example.com"
+        )
+        self.assertEqual(member.role, OrganizationUserRole.MEMBER)
+        self.assertIsNone(member.user_id)
+
+    @mock_aiohttp()
     def test_view_keeps_the_remote_slug_when_it_differs_from_the_name(self, m):
         """A renamed project keeps its slug, so re-imports match it and teams link."""
         self.log_in()
@@ -463,6 +520,43 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
                 organization=self.organization, slug=test_project["slug"]
             ).exists()
         )
+
+    @mock_aiohttp()
+    def test_view_limits_the_size_of_responses(self, m):
+        """Neither one list nor all of them together may pass their limit."""
+        self.log_in()
+        small, large = {"padding": "x" * 1000}, {"padding": "x" * 2000}
+        for user_padding, project_padding, limit in [
+            (small, large, "MAX_WEB_LIST_BYTES"),
+            (small, small, "MAX_WEB_IMPORT_BYTES"),
+        ]:
+            with (
+                self.subTest(limit=limit),
+                mock.patch(f"apps.importer.importer.{limit}", 1500),
+            ):
+                self.set_mocks(
+                    m,
+                    org_users=[{**test_org_user, **user_padding}],
+                    project={**test_project, **project_padding},
+                )
+                res = self.post_import()
+                self.assertEqual(res.status_code, 400)
+                self.assertIn("too large", res.json()["detail"])
+                self.assertFalse(
+                    Project.objects.filter(
+                        organization=self.organization, slug=test_project["slug"]
+                    ).exists()
+                )
+
+    @mock_aiohttp()
+    def test_view_reports_a_response_that_is_not_json(self, m):
+        self.log_in()
+        for body in ("<html></html>", "", "[" * 200_000):
+            with self.subTest(body=body[:10]):
+                m.get(self.url + "/api/0/", status=502, body=body)
+                res = self.post_import()
+                self.assertEqual(res.status_code, 400)
+                self.assertIn("502", res.json()["detail"])
 
     @mock_aiohttp()
     def test_view_refuses_a_deleted_project_slug(self, m):

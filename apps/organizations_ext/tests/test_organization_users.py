@@ -8,6 +8,7 @@ from django.db import transaction
 from django.http import HttpResponse
 from django.test import TestCase, override_settings
 from django.urls import clear_script_prefix, reverse, set_script_prefix
+from django.utils.http import base36_to_int, int_to_base36
 from model_bakery import baker
 
 from .. import api
@@ -196,6 +197,15 @@ class OrganizationUsersTestCase(TestCase):
         self.assertEqual(
             (await OrganizationUser.objects.aget(pk=org_user_id)).user_id, user.id
         )
+
+    def test_invite_token_does_not_open_another_invite(self):
+        # Invite 12 at time T and invite 1 at time "2T" have the same digits.
+        generator = InvitationTokenGenerator()
+        token = generator.make_token(OrganizationUser(pk=12))
+        shifted = int_to_base36(int(f"2{base36_to_int(token.split('-')[0])}"))
+        forged = f"{shifted}-{token.split('-')[1]}"
+        self.assertFalse(generator.check_token(OrganizationUser(pk=1), forged))
+        self.assertTrue(generator.check_token(OrganizationUser(pk=12), token))
 
     async def test_organization_users_accept_invite_race(self):
         org_user = await OrganizationUser.objects.acreate(

@@ -469,7 +469,9 @@ def assemble_file(
 
     # Reject all files that exceed the maximum allowed size for this
     # organization. This value cannot be
-    file_size = sum(x[2] for x in file_blobs if x[2] is not None)
+    # A chunk can be listed more than once, so count the list, not the blobs.
+    sizes = {blob_checksum: size or 0 for _, blob_checksum, size in file_blobs}
+    file_size = sum(sizes.get(chunk, 0) for chunk in chunks)
     if file_size > MAX_FILE_SIZE:
         set_assemble_status(
             task,
