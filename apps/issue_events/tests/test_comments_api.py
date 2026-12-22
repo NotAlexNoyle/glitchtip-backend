@@ -320,3 +320,13 @@ class CommentAuthorRuleTestCase(GlitchTipTestCase):
                 token.add_permission("event:write")
                 res = self.edit(comment, HTTP_AUTHORIZATION=f"Bearer {token.token}")
                 self.assertEqual(res.status_code, status)
+
+
+class BareRouteCommentAuthorRuleTestCase(CommentAuthorRuleTestCase):
+    """The same rule on the ``/issues/{id}/comments/`` routes."""
+
+    def url(self, name: str, comment: Comment) -> str:
+        return reverse(
+            f"api:{name}_comment",
+            kwargs={"issue_id": self.issue.id, "comment_id": comment.id},
+        )
