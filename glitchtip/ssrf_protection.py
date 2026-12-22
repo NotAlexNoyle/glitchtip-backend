@@ -40,6 +40,7 @@ from aiohttp.abc import AbstractResolver
 from aiohttp.helpers import proxies_from_env
 from aiohttp.resolver import ThreadedResolver
 from django.conf import settings
+from multidict import CIMultiDict
 from yarl import URL
 
 from glitchtip.url_validation import check_url_safe, is_ip_blocked, is_ip_literal
@@ -206,6 +207,20 @@ def safe_session(allow_private: bool = False, **kwargs) -> aiohttp.ClientSession
     return aiohttp.ClientSession(connector=connector, **kwargs)
 
 
+def _may_forward_credentials(current: URL, target: URL) -> bool:
+    """Same origin, or the same host upgrading from http to https."""
+    if current.host != target.host:
+        return False
+    if (current.scheme, current.port) == (target.scheme, target.port):
+        return True
+    return (current.scheme, current.port, target.scheme, target.port) == (
+        "http",
+        80,
+        "https",
+        443,
+    )
+
+
 async def request_with_validated_redirects(
     session: aiohttp.ClientSession,
     method: str,
@@ -221,6 +236,9 @@ async def request_with_validated_redirects(
     re-validated with :func:`check_url_safe` (which rejects both blocked
     hostnames and raw IP literals) before it is dialed. Returns the final
     (non-redirect) response, which the caller owns and must release/close.
+
+    Credentials in ``headers`` or ``auth`` are dropped for the rest of the chain
+    once a redirect leaves the origin they were meant for.
 
     The `timeout` (a ClientTimeout) bounds the whole redirect chain, matching
     aiohttp's built-in auto-follow semantics, rather than resetting per hop.
@@ -244,7 +262,14 @@ async def request_with_validated_redirects(
                 location = response.headers["Location"]
                 status = response.status
                 await response.release()
-                current = current.join(URL(location))
+                target = current.join(URL(location))
+                if not _may_forward_credentials(current, target):
+                    kwargs.pop("auth", None)
+                    headers = CIMultiDict(kwargs.get("headers") or {})
+                    for name in ("Authorization", "Cookie", "Proxy-Authorization"):
+                        headers.popall(name, None)
+                    kwargs["headers"] = headers
+                current = target
                 # Per RFC 7231, 301/302/303 turn a non-GET/HEAD into GET.
                 if status in (301, 302, 303) and method.upper() not in ("GET", "HEAD"):
                     method = "GET"

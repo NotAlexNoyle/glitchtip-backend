@@ -1,3 +1,5 @@
+from unittest import mock
+
 from asgiref.sync import sync_to_async
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -114,6 +116,14 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
         data = await self.importer.get(first_url)
 
         self.assertEqual(data, [{"id": "1"}, {"id": "2"}])
+
+    def test_rebase_url_keeps_the_origin(self):
+        self.assertEqual(
+            self.importer.rebase_url(
+                "https://example.com/api/?a=1", "https://example.com//bad.example.com/x"
+            ),
+            "https://example.com//bad.example.com/x",
+        )
 
     @mock_aiohttp()
     async def test_get_follows_link_built_from_a_foreign_url_prefix(self, m):
@@ -510,6 +520,35 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
                 organization=self.organization, slug=test_project["slug"]
             ).exists()
         )
+
+    @mock_aiohttp()
+    def test_view_limits_the_total_size_of_responses(self, m):
+        """The limit covers the import, so it can't be split over responses."""
+        self.log_in()
+        padding = {"padding": "x" * 600}
+        self.set_mocks(
+            m,
+            org_users=[{**test_org_user, **padding}],
+            project={**test_project, **padding},
+        )
+        with mock.patch("apps.importer.importer.MAX_WEB_IMPORT_BYTES", 1000):
+            res = self.post_import()
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(
+            Project.objects.filter(
+                organization=self.organization, slug=test_project["slug"]
+            ).exists()
+        )
+
+    @mock_aiohttp()
+    def test_view_reports_a_response_that_is_not_json(self, m):
+        self.log_in()
+        for body in ("<html></html>", "", "[" * 200_000):
+            with self.subTest(body=body[:10]):
+                m.get(self.url + "/api/0/", status=502, body=body)
+                res = self.post_import()
+                self.assertEqual(res.status_code, 400)
+                self.assertIn("502", res.json()["detail"])
 
     @mock_aiohttp()
     def test_view_refuses_a_deleted_project_slug(self, m):

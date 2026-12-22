@@ -1,5 +1,6 @@
+import json
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 import tablib
@@ -30,6 +31,9 @@ from glitchtip.ssrf_protection import (
 from .exceptions import ImporterException
 
 MAX_IMPORTER_PAGES = 100
+# Decompressed bytes one web import may read, over all its responses. Parsed
+# JSON can take many times its size in memory.
+MAX_WEB_IMPORT_BYTES = 10 * 1024 * 1024
 
 
 # Web imports match rows inside the importing org and never take the remote's ids.
@@ -113,6 +117,7 @@ class GlitchTipImporter:
         self.resources = SCOPED_RESOURCES
         self.max_role = OrganizationUserRole.OWNER
         self.created_project_slugs: set[str] = set()
+        self.bytes_read = 0
         self.organization_url = reverse(
             "api:get_organization", args=[self.organization_slug]
         )
@@ -136,6 +141,28 @@ class GlitchTipImporter:
         await self.import_projects()
         await self.import_teams()
 
+    async def read_json(self, res: aiohttp.ClientResponse):
+        """Decode a response, without holding more of it than an import may read.
+
+        ``res.json()`` reads the whole body first, and a small compressed body
+        can expand to any size.
+        """
+        body = bytearray()
+        while chunk := await res.content.read(64 * 1024):
+            self.bytes_read += len(chunk)
+            if self.resources.scoped and self.bytes_read > MAX_WEB_IMPORT_BYTES:
+                raise ImporterException(
+                    f"The import is over {MAX_WEB_IMPORT_BYTES // 1024**2} MB. "
+                    "Ask a server administrator to run it with manage.py import."
+                )
+            body += chunk
+        try:
+            return json.loads(body)
+        except (ValueError, RecursionError) as err:
+            raise ImporterException(
+                f"The remote server answered {res.status} without valid JSON"
+            ) from err
+
     async def get(self, url: str):
         data = []
         next_url = url
@@ -151,7 +178,7 @@ class GlitchTipImporter:
                     headers=self.headers,
                     allow_private=allow_private,
                 ) as res:
-                    response_data = await res.json()
+                    response_data = await self.read_json(res)
                     if not isinstance(response_data, list):
                         if data:
                             raise ImporterException(
@@ -214,11 +241,10 @@ class GlitchTipImporter:
         whether the difference was a misconfigured proxy or a hostile remote
         trying to collect the token.
         """
-        parsed = urlparse(link_url)
-        path_and_query = parsed.path
-        if parsed.query:
-            path_and_query = f"{path_and_query}?{parsed.query}"
-        return urljoin(current_url, path_and_query)
+        current = urlsplit(current_url)
+        link = urlsplit(link_url)
+        # Not urljoin: it reads a path starting with "//" as another host.
+        return urlunsplit((current.scheme, current.netloc, link.path, link.query, ""))
 
     async def import_organization(self):
         resource = OrganizationResource()
@@ -402,6 +428,6 @@ class GlitchTipImporter:
                 allow_private=allow_private,
             ) as res,
         ):
-            data = await res.json()
-            if res.status != 200 or not data["user"]:
+            data = await self.read_json(res)
+            if res.status != 200 or not isinstance(data, dict) or not data.get("user"):
                 raise ImporterException("Bad auth token")
