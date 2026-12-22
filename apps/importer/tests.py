@@ -327,6 +327,53 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
         )
 
     @mock_aiohttp()
+    def test_view_reads_values_by_key_not_position(self, m):
+        """A row with reordered keys can't move its values into other columns."""
+        other_org = baker.make("organizations_ext.Organization")
+        self.log_in()
+        self.org_user.role = OrganizationUserRole.MANAGER
+        self.org_user.save()
+        org_id = other_org.id
+        # In each second row, the remote's values sit where the first row has
+        # the columns the importer sets itself.
+        members = [
+            {
+                "user": None,
+                "organization": 0,
+                "role": "member",
+                "email": "a@example.com",
+            }
+            | {"x": 0, "y": 0, "z": 0},
+            {"x": self.user.id, "y": org_id, "z": 3, "email": "b@example.com"}
+            | {"user": None, "organization": 0, "role": "member"},
+        ]
+        projects = [
+            {"slug": "one", "name": "one", "organization": 0, "x": 0},
+            {"slug": "two", "name": "two", "x": org_id, "organization": 0},
+        ]
+        teams = [
+            {"slug": "a", "organization": 0, "projects": [], "x": 0},
+            {"slug": "b", "x": org_id, "projects": [], "organization": 0},
+        ]
+        m.get(self.url + "/api/0/", payload={"user": {"username": "foo"}})
+        m.get(self.url + self.importer.organization_users_url, payload=members)
+        m.get(self.url + self.importer.projects_url, payload=projects)
+        m.get(self.url + self.importer.teams_url, payload=teams)
+        for team in teams:
+            m.get(self.url + f"/api/0/teams/org/{team['slug']}/members/", payload=[])
+
+        self.assertEqual(self.post_import().status_code, 200)
+
+        for model in (OrganizationUser, Project, Team):
+            with self.subTest(model=model.__name__):
+                self.assertFalse(model.objects.filter(organization=other_org).exists())
+        member = OrganizationUser.objects.get(
+            organization=self.organization, email="b@example.com"
+        )
+        self.assertEqual(member.role, OrganizationUserRole.MEMBER)
+        self.assertIsNone(member.user_id)
+
+    @mock_aiohttp()
     def test_view_keeps_the_remote_slug_when_it_differs_from_the_name(self, m):
         """A renamed project keeps its slug, so re-imports match it and teams link."""
         self.log_in()

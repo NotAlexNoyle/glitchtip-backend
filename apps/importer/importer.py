@@ -8,6 +8,7 @@ from django.conf import settings
 from django.db.models import Q
 from django.db.models.functions import Lower
 from django.urls import reverse
+from import_export.resources import ModelResource
 
 from apps.organizations_ext.constants import OrganizationUserRole
 from apps.organizations_ext.models import OrganizationUser
@@ -67,6 +68,25 @@ SCOPED_RESOURCES = ImportResources(
     ScopedTeamResource,
     scoped=True,
 )
+
+
+def import_rows(resource: ModelResource, rows: list[dict]) -> None:
+    """Import rows, reading every value by its key.
+
+    Don't assign to ``Dataset.dict`` instead. It takes the headers from the first
+    row and the values of later rows by position, so a remote that reorders a
+    row's keys could put its own value under any column, organization included.
+    """
+    # A column no row has is left out: present but null would overwrite.
+    columns = [
+        field.column_name
+        for field in resource.get_import_fields()
+        if any(field.column_name in row for row in rows)
+    ]
+    dataset = tablib.Dataset(headers=columns)
+    for row in rows:
+        dataset.append([row.get(column) for column in columns])
+    resource.import_data(dataset, raise_errors=True)
 
 
 class GlitchTipImporter:
@@ -204,9 +224,7 @@ class GlitchTipImporter:
         resource = OrganizationResource()
         data = await self.get(self.url + self.organization_url)
         self.organization_id = data["id"]  # TODO unsafe for web usage
-        dataset = tablib.Dataset()
-        dataset.dict = [data]
-        await sync_to_async(resource.import_data)(dataset, raise_errors=True)
+        await sync_to_async(import_rows)(resource, [data])
 
     async def import_organization_users(self):
         resource = self.resources.org_user()
@@ -224,9 +242,7 @@ class GlitchTipImporter:
                 {k: v for k, v in user.items() if k in ["id", "email", "name"]}
                 for user in users_list
             ]
-            dataset = tablib.Dataset()
-            dataset.dict = users
-            await sync_to_async(user_resource.import_data)(dataset, raise_errors=True)
+            await sync_to_async(import_rows)(user_resource, users)
             # Resolve every imported user in one query. The rows were just
             # written above, so look them up by the email the remote reported
             # rather than trusting its primary keys.
@@ -246,9 +262,7 @@ class GlitchTipImporter:
                 org_user["user"] = user_ids_by_email.get(org_user["user"]["email"])
             else:
                 org_user["user"] = None
-        dataset = tablib.Dataset()
-        dataset.dict = org_users
-        await sync_to_async(resource.import_data)(dataset, raise_errors=True)
+        await sync_to_async(import_rows)(resource, org_users)
 
     def members_by_email(self, emails: list[str | None]):
         """This org's members whose invite or account email matches, ignoring case."""
@@ -311,11 +325,7 @@ class GlitchTipImporter:
             self.created_project_slugs = {project["slug"] for project in projects}
         for project in projects:
             project["organization"] = self.organization_id
-        dataset = tablib.Dataset()
-        dataset.dict = projects
-        await sync_to_async(self.resources.project().import_data)(
-            dataset, raise_errors=True
-        )
+        await sync_to_async(import_rows)(self.resources.project(), projects)
         # Web-imported projects get new ids, so their DSNs change regardless;
         # each keeps the fresh key it was created with.
         if not self.resources.scoped:
@@ -337,11 +347,7 @@ class GlitchTipImporter:
                 project_keys.append(key)
         if not project_keys:
             return
-        dataset = tablib.Dataset()
-        dataset.dict = project_keys
-        await sync_to_async(ProjectKeyResource().import_data)(
-            dataset, raise_errors=True
-        )
+        await sync_to_async(import_rows)(ProjectKeyResource(), project_keys)
 
     async def import_teams(self):
         resource = self.resources.team()
@@ -382,9 +388,7 @@ class GlitchTipImporter:
                     ).values_list("pk", flat=True)
                 ]
             )
-        dataset = tablib.Dataset()
-        dataset.dict = teams
-        await sync_to_async(resource.import_data)(dataset, raise_errors=True)
+        await sync_to_async(import_rows)(resource, teams)
 
     async def check_auth(self):
         allow_private = settings.GLITCHTIP_ALLOW_PRIVATE_IPS
