@@ -1179,20 +1179,6 @@ wheels = [
 ]
 
 [[package]]
-name = "django-postgres-partition"
-version = "0.1.4"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "django" },
-    { name = "psycopg" },
-    { name = "python-dateutil" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/00/07/7a150f354b2108bbc937617e54e5827a95bfcc966ee596970cc7a9654fd1/django_postgres_partition-0.1.4.tar.gz", hash = "sha256:bf23b87e996916491006186ee761068238327a481df10d58ec3a414d6e43af1f", size = 70907, upload-time = "2025-06-26T13:48:35.678Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/46/a0/5a9f2ceacc6e36bed539ab0093c9c77ef64214055ca9a5452454fb70d857/django_postgres_partition-0.1.4-py3-none-any.whl", hash = "sha256:fc9cf5d1a9c99fac8c69861654ae42769ebbe571476afc642d2ef77c024ab994", size = 84290, upload-time = "2025-06-26T13:48:34.435Z" },
-]
-
-[[package]]
 name = "django-prometheus"
 version = "2.4.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1529,7 +1515,6 @@ dependencies = [
     { name = "django-import-export" },
     { name = "django-ninja" },
     { name = "django-ninja-cursor-pagination" },
-    { name = "django-postgres-partition" },
     { name = "django-prometheus" },
     { name = "django-storages", extra = ["azure", "boto3", "google"] },
     { name = "django-vcache" },
@@ -1590,7 +1575,6 @@ requires-dist = [
     { name = "django-import-export", specifier = "~=4.1" },
     { name = "django-ninja", specifier = "~=1.6" },
     { name = "django-ninja-cursor-pagination", specifier = ">=0.1.0" },
-    { name = "django-postgres-partition", specifier = ">=0.1.4" },
     { name = "django-prometheus", specifier = "~=2.2" },
     { name = "django-storages", extras = ["boto3", "azure", "google"], specifier = "~=1.12" },
     { name = "django-vcache", specifier = ">=3.4.0" },
