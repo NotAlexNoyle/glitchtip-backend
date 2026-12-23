@@ -8,7 +8,6 @@ import os.path
 from collections import OrderedDict, namedtuple
 from datetime import timedelta
 
-import six
 from django.utils.translation import gettext_lazy as _
 
 
@@ -83,7 +82,7 @@ LOG_LEVELS = {
 }
 DEFAULT_LOG_LEVEL = "error"
 DEFAULT_LOGGER_NAME = ""
-LOG_LEVELS_MAP = {v: k for k, v in six.iteritems(LOG_LEVELS)}
+LOG_LEVELS_MAP = {v: k for k, v in LOG_LEVELS.items()}
 
 # Default alerting threshold values
 DEFAULT_ALERT_PROJECT_THRESHOLD = (500, 25)  # 500%, 25 events

@@ -1,6 +1,7 @@
 # 7.0.4 (Unreleased)
 
 - Fix: Only a comment's author, a manager or an owner can edit or delete it through `/api/0/issues/{id}/comments/{id}/`. 7.0.0 added this rule to the organization routes but missed this one (#549). A comment that doesn't exist now answers 404 instead of 400. Reported by DQuang through VulnCheck.
+- Deps: `six` is no longer installed or imported, and `python-dateutil` is now a declared dependency (#551). python-dateutil 4.0, boto3 1.45.
 
 # 7.0.3
 
