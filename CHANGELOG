@@ -1,6 +1,6 @@
 # 7.0.4 (Unreleased)
 
-- Security: Only a comment's author, a manager or an owner can edit or delete it through `/api/0/issues/{id}/comments/{id}/`, as on the organization routes. Any member of the organization could (#549). A comment that doesn't exist now answers 404 instead of 400. Reported by DQuang through VulnCheck.
+- Fix: Only a comment's author, a manager or an owner can edit or delete it through `/api/0/issues/{id}/comments/{id}/`. 7.0.0 added this rule to the organization routes but missed this one (#549). A comment that doesn't exist now answers 404 instead of 400. Reported by DQuang through VulnCheck.
 
 # 7.0.3
 
