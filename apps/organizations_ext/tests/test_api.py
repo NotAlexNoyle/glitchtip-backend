@@ -3,7 +3,7 @@ from django.urls import reverse
 from model_bakery import baker
 
 from apps.organizations_ext.constants import OrganizationUserRole
-from apps.organizations_ext.models import OrganizationOwner, OrganizationUser
+from apps.organizations_ext.models import OrganizationUser
 
 
 class OrganizationsAPITestCase(TestCase):
@@ -80,11 +80,7 @@ class OrganizationsAPITestCase(TestCase):
         self.assertContains(res, data["name"], status_code=201)
         org_user = await OrganizationUser.objects.aget(organization__name=data["name"])
         self.assertEqual(org_user.role, OrganizationUserRole.OWNER)
-        self.assertTrue(
-            await OrganizationOwner.objects.filter(
-                organization__name=data["name"], organization_user=org_user
-            ).aexists()
-        )
+        self.assertTrue(org_user.is_billing_contact)
 
     async def test_organizations_create_closed_registration_superuser(self):
         data = {"name": "test"}

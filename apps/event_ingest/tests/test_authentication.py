@@ -32,7 +32,6 @@ class AuthenticationTestCase(TransactionTestCase):
         self.project = baker.make("projects.Project")
         self.project_key = self.project.projectkey_set.first()
         self.organization = self.project.organization
-        # Add user to organization to create OrganizationOwner (billing contact)
         self.organization.add_user(self.user)
         self.url = (
             reverse("event_envelope", args=[self.project.id])

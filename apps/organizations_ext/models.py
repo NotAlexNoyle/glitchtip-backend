@@ -1,12 +1,12 @@
-import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from allauth.socialaccount.models import SocialApp
+from asgiref.sync import sync_to_async
 from dateutil.relativedelta import relativedelta
 from django.conf import settings
 from django.core.validators import MaxValueValidator, RegexValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q, Subquery, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -30,9 +30,6 @@ from glitchtip.model_utils import (
 )
 
 from .constants import OrganizationUserRole
-
-logger = logging.getLogger(__name__)
-
 
 # Billed weight per raw category (uptime/logs are weighted 0.1: 10 raw = 1 billed).
 # Single source of truth for usage weighting; don't re-weight elsewhere.
@@ -404,88 +401,67 @@ class Organization(OrgScopedModel, models.Model):
 
     def add_user(self, user, role=OrganizationUserRole.MEMBER):
         """
-        Adds a new user and if the first user makes the user an owner.
+        Add a user. The first one gets the owner role and, unless a pending
+        invite already is, becomes the billing contact.
         """
-        users_count = self.users.all().count()
-        if users_count == 0:
+        is_first = not self.users.exists()
+        if is_first:
             role = OrganizationUserRole.OWNER
-        org_user = OrganizationUser.objects.create(
-            user=user, organization=self, role=role
+        return OrganizationUser.objects.create(
+            user=user,
+            organization=self,
+            role=role,
+            is_billing_contact=is_first
+            and not self.organization_users.filter(is_billing_contact=True).exists(),
         )
-        if users_count == 0:
-            OrganizationOwner.objects.create(
-                organization=self, organization_user=org_user
-            )
-        return org_user
 
     async def aadd_user(self, user, role=OrganizationUserRole.MEMBER):
         """Async version of ``add_user``."""
-        users_count = await self.users.acount()
-        if users_count == 0:
-            role = OrganizationUserRole.OWNER
-        org_user = await OrganizationUser.objects.acreate(
-            user=user, organization=self, role=role
-        )
-        if users_count == 0:
-            await OrganizationOwner.objects.acreate(
-                organization=self, organization_user=org_user
-            )
-        return org_user
+        return await sync_to_async(self.add_user)(user, role)
 
-    @property
-    def owners(self):
-        return self.users.filter(
-            organizations_ext_organizationuser__role=OrganizationUserRole.OWNER
-        )
-
-    @property
-    def email(self) -> str | None:
+    def get_billing_email(self) -> str | None:
         """
-        Used to identify billing contact for stripe.
-
-        Returns the email of the designated OrganizationOwner (billing contact).
-        Falls back to the first user with OWNER role if no OrganizationOwner exists.
+        Where billing email goes: the billing contact, or the longest-standing
+        owner when there is no contact or the contact hasn't accepted their
+        invite.
         """
-        try:
-            billing_contact = self.owner.organization_user.user
-            return billing_contact.email
-        except OrganizationOwner.DoesNotExist:
-            logger.warning(
-                "Organization %s (id=%s) has no OrganizationOwner. "
-                "This indicates a data integrity issue.",
-                self.slug,
-                self.id,
+        return (
+            self.organization_users.filter(
+                Q(is_billing_contact=True) | Q(role=OrganizationUserRole.OWNER),
+                user__isnull=False,
             )
-            # Fallback to first user with OWNER role
-            first_owner = self.owners.first()
-            if first_owner:
-                return first_owner.email
-            return None
+            .order_by("-is_billing_contact", "id")
+            .values_list("user__email", flat=True)
+            .first()
+        )
 
     def get_user_scopes(self, user):
         org_user = self.organization_users.get(user=user)
         return org_user.get_scopes()
 
-    def change_owner(self, new_owner):
+    @sync_to_async
+    def set_billing_contact(self, member: "OrganizationUser"):
         """
-        Changes ownership of an organization.
-        """
-        self.owner.organization_user = new_owner
-        self.owner.save()
+        Make ``member`` the only billing contact.
 
-    async def achange_owner(self, new_owner):
-        """Async version of ``change_owner``."""
-        # Fetch the owner explicitly; the lazy ``self.owner`` accessor would
-        # raise SynchronousOnlyOperation when not already loaded.
-        owner = await OrganizationOwner.objects.aget(organization=self)
-        owner.organization_user = new_owner
-        await owner.asave()
-
-    def is_owner(self, user):
+        Sync because select_for_update needs a transaction, and Django's async
+        ORM runs on the sync connection, which async_atomic() doesn't cover.
         """
-        Returns True is user is the organization's owner, otherwise false
-        """
-        return self.owner.organization_user.user == user
+        with transaction.atomic():
+            # Without the lock, a transfer that commits between the two updates
+            # leaves a contact the first one never saw, and the second violates
+            # the constraint. NO KEY, so inserts that reference the
+            # organization, ingest included, aren't blocked.
+            Organization.objects.select_for_update(no_key=True).get(pk=self.pk)
+            members = OrganizationUser.objects.filter(organization=self)
+            # Cleared first: a unique index is checked row by row.
+            members.filter(is_billing_contact=True).exclude(pk=member.pk).update(
+                is_billing_contact=False
+            )
+            if not members.filter(pk=member.pk).update(is_billing_contact=True):
+                # Removed meanwhile; roll back so the old contact stays.
+                raise OrganizationUser.DoesNotExist
+        member.is_billing_contact = True
 
 
 class OrganizationUser(OrgScopedModel, models.Model):
@@ -507,9 +483,29 @@ class OrganizationUser(OrgScopedModel, models.Model):
     email = models.EmailField(
         blank=True, null=True, help_text="Email for pending invite"
     )
+    # db_default because the previous release inserts members without it while
+    # it runs against this schema.
+    is_billing_contact = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Quota email goes here, and a new Stripe customer is created "
+        "with this address. Grants no permissions besides handing the "
+        "designation to another member.",
+    )
 
     class Meta:
         unique_together = (("user", "organization"), ("email", "organization"))
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization"],
+                condition=Q(is_billing_contact=True),
+                name="one_billing_contact_per_org",
+                violation_error_message=_(
+                    "This organization already has a billing contact. Clear it "
+                    "and save before choosing another."
+                ),
+            )
+        ]
 
     def __str__(self):
         if self.user:
@@ -539,7 +535,14 @@ class OrganizationUser(OrgScopedModel, models.Model):
 
 
 class OrganizationOwner(models.Model):
-    """Only usage is for billing contact currently"""
+    """
+    Superseded by ``OrganizationUser.is_billing_contact``; don't use.
+
+    Kept so the previous release can run against this schema, during a rolling
+    upgrade or after a downgrade. The triggers in migration 0019 copy each new
+    designation between the two. Drop them and this model together in a later
+    release.
+    """
 
     organization = models.OneToOneField(
         Organization, on_delete=models.CASCADE, related_name="owner"

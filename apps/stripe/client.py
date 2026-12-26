@@ -6,6 +6,7 @@ from collections.abc import AsyncGenerator
 from decimal import Decimal
 from typing import Any
 
+from asgiref.sync import sync_to_async
 from django.conf import settings
 from pydantic import BaseModel
 
@@ -211,7 +212,7 @@ async def create_customer(organization: Organization) -> Customer:
         "customers",
         {
             "name": organization.name,
-            "email": organization.email,
+            "email": await sync_to_async(organization.get_billing_email)(),
             "metadata[organization_id]": organization.id,
             "metadata[organization_slug]": organization.slug,
             "metadata[region]": settings.STRIPE_REGION,

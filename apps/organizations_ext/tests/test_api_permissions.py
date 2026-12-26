@@ -1,3 +1,4 @@
+from asgiref.sync import async_to_sync
 from django.urls import reverse
 from model_bakery import baker
 
@@ -70,7 +71,7 @@ class OrganizationMemberAPIPermissionTests(APIPermissionTestCase):
         # deleting their own organization
         new_user = baker.make("users.User")
         new_owner = cls.organization.add_user(new_user)
-        cls.organization.change_owner(new_owner)
+        async_to_sync(cls.organization.set_billing_contact)(new_owner)
         cls.list_url = reverse(
             "api:list_organization_members", args=[cls.organization.slug]
         )

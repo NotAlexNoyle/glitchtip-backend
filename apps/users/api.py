@@ -13,7 +13,7 @@ from ninja import Router, Status
 from ninja.errors import HttpError
 from ninja.pagination import paginate
 
-from apps.organizations_ext.models import OrganizationOwner
+from apps.organizations_ext.models import OrganizationUser
 from apps.organizations_ext.utils import is_member_guard_violation
 from apps.shared.types import MeID
 from glitchtip.api.authentication import (
@@ -102,14 +102,15 @@ async def delete_user(request: AuthHttpRequest, user_id: MeID):
         raise Http404
     user_id = request.auth.user_id
     queryset = get_user_queryset(user_id=user_id)
-    # Owners of a live org may not delete their account. Soft-deleted orgs
+    # The billing contact of a live org may not delete their account. Soft-deleted orgs
     # don't count: the org is gone to the user even while the async cleanup
     # task, which can take a while, hasn't hard-deleted it yet.
-    # Exists, not id__in: a NOT IN over a subquery that yields a NULL (an owner
-    # row pointing at a pending invite) excludes every user.
+    # Exists, not id__in: a NOT IN over a subquery that yields a NULL (a
+    # contact who is still a pending invite) excludes every user.
     owns_live_org = Exists(
-        OrganizationOwner.objects.filter(
-            organization_user__user_id=OuterRef("pk"),
+        OrganizationUser.objects.filter(
+            user_id=OuterRef("pk"),
+            is_billing_contact=True,
             organization__is_deleted=False,
         )
     )

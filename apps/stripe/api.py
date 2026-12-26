@@ -256,9 +256,7 @@ async def create_stripe_session(
     Create Stripe Checkout, send to client for redirecting to Stripe
     See https://stripe.com/docs/api/checkout/sessions/create
     """
-    organization = await aget_object_or_404(
-        qs.select_related("owner__organization_user__user")
-    )
+    organization = await aget_object_or_404(qs)
     # Checkout creates a new subscription, so a paid org buying through it would
     # pay two base plans; it changes plan in the billing portal instead. A free
     # plan is a $0 subscription and costs nothing to leave behind.
@@ -298,9 +296,7 @@ async def stripe_billing_portal_session(
     organization_id_or_slug: str,
 ):
     """See https://stripe.com/docs/billing/subscriptions/integrating-self-serve-portal"""
-    organization = await aget_object_or_404(
-        qs.select_related("owner__organization_user__user")
-    )
+    organization = await aget_object_or_404(qs)
     if organization.stripe_customer_id:
         customer_id = organization.stripe_customer_id
     else:
@@ -313,7 +309,7 @@ async def stripe_billing_portal_session(
 async def stripe_create_subscription(request: AuthHttpRequest, payload: SubscriptionIn):
     org_id = int(payload.organization)
     organization = await aget_object_or_404(
-        Organization.objects.select_related("owner__organization_user__user"),
+        Organization,
         id=org_id,
         organization_users__role=OrganizationUserRole.OWNER,
         organization_users__user=request.auth.user_id,
