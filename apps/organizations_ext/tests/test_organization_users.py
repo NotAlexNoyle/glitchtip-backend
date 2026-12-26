@@ -681,8 +681,12 @@ class OrganizationUsersTestCase(TestCase):
         )
 
     async def test_set_owner_without_billing_contact(self):
-        """An organization with no contact can still be given one, by an owner."""
+        """An organization with no contact, such as one made by the importer,
+        still lists its members, and an owner can choose a contact."""
         await self.organization.organization_users.aupdate(is_billing_contact=False)
+        res = await self.async_client.get(self.members_url)
+        self.assertEqual([member["isOwner"] for member in res.json()], [False])
+
         manager = await baker.amake("users.user")
         await self.organization.aadd_user(manager, OrganizationUserRole.MANAGER)
         url = (
