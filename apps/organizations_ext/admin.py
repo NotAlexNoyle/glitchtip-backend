@@ -2,7 +2,6 @@ from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.contrib import admin
 from django.utils.html import format_html
-from import_export.admin import ImportExportModelAdmin
 
 from apps.stripe.models import StripeSubscription
 from apps.stripe.utils import get_stripe_link
@@ -15,7 +14,6 @@ from .models import (
     get_current_period_dates,
     get_event_counts,
 )
-from .resources import OrganizationResource, OrganizationUserResource
 
 ORGANIZATION_LIST_FILTER = (
     "is_active",
@@ -40,7 +38,7 @@ class OrganizationSubscriptionInline(admin.StackedInline):
     readonly_fields = [field.name for field in StripeSubscription._meta.fields]
 
 
-class OrganizationAdmin(ImportExportModelAdmin):
+class OrganizationAdmin(admin.ModelAdmin):
     prepopulated_fields = {"slug": ("name",)}
     search_fields = ["name"]
     list_display = [
@@ -60,7 +58,6 @@ class OrganizationAdmin(ImportExportModelAdmin):
     list_filter = ORGANIZATION_LIST_FILTER
     inlines = [OrganizationUserInline, OwnerInline]
     show_full_result_count = False
-    resource_class = OrganizationResource
 
     def get_readonly_fields(self, request, obj=None):
         fields = list(super().get_readonly_fields(request, obj))
@@ -130,12 +127,11 @@ class OrganizationAdmin(ImportExportModelAdmin):
         return qs
 
 
-class OrganizationUserAdmin(ImportExportModelAdmin):
+class OrganizationUserAdmin(admin.ModelAdmin):
     raw_id_fields = ("user", "organization")
     list_display = ["user", "organization", "role", "email"]
     search_fields = ("email", "user__email", "organization__name")
     list_filter = ("role",)
-    resource_class = OrganizationUserResource
 
 
 class OrganizationSocialAppAdmin(admin.ModelAdmin):

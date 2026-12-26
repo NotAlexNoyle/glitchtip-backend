@@ -2,6 +2,7 @@
 
 - Fix: Only a comment's author, a manager or an owner can edit or delete it through `/api/0/issues/{id}/comments/{id}/`. 7.0.0 added this rule to the organization routes but missed this one (#549). A comment that doesn't exist now answers 404 instead of 400. Reported by DQuang through VulnCheck.
 - Deps: `six` and django-postgres-partition are no longer installed, and `python-dateutil` is now a declared dependency (#551). python-dateutil 4.0, boto3 1.45.
+- Change: The Django admin no longer has CSV import and export buttons for users, organizations, organization members, projects and teams, and the `manage.py export` command is gone. Importing from another GlitchTip through the API or with `manage.py import` still works, and `manage.py import` now keeps the organization's slug. django-import-export, tablib and diff-match-patch are no longer installed.
 
 # 7.0.3
 

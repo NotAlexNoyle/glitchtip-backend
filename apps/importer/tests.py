@@ -8,7 +8,7 @@ from model_bakery import baker
 from pydantic import ValidationError
 
 from apps.organizations_ext.constants import OrganizationUserRole
-from apps.organizations_ext.models import OrganizationUser
+from apps.organizations_ext.models import Organization, OrganizationUser
 from apps.projects.models import Project
 from apps.teams.models import Team
 from apps.users.models import User
@@ -17,7 +17,7 @@ from glitchtip.test_utils.test_case import GlitchTipTestCaseMixin
 
 from .exceptions import ImporterException
 from .importer import MAX_IMPORTER_PAGES, GlitchTipImporter
-from .schema import ImportIn
+from .schema import ImportIn, RemoteProject, RemoteTeam
 
 test_project = {"id": "1", "slug": "project", "name": "project"}
 # Renaming a project keeps its slug, so the two often differ.
@@ -53,9 +53,14 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
         team_id="1",
         key=test_key,
         team_members=(),
+        org_id="1",
+        team_extra=None,
     ):
         m.get(self.url + "/api/0/", payload={"user": {"username": "foo"}})
-        m.get(self.url + self.importer.organization_url, payload={"id": 1})
+        m.get(
+            self.url + self.importer.organization_url,
+            payload={"id": org_id, "slug": "org", "name": "Renamed Org"},
+        )
         m.get(self.url + self.importer.organization_users_url, payload=org_users or [])
         m.get(self.url + self.importer.projects_url, payload=[project])
         m.get(self.url + f"/api/0/projects/org/{project['slug']}/keys/", payload=[key])
@@ -66,6 +71,7 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
                     "id": team_id,
                     "slug": "team",
                     "projects": [project],
+                    **(team_extra or {}),
                 }
             ],
         )
@@ -266,6 +272,131 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
             ).exists()
         )
 
+    @mock_aiohttp()
+    def test_import_command_keeps_ids_and_can_run_again(self, m):
+        """Rows created after an import must not collide with the ids it kept."""
+        # The next id each sequence would hand out.
+        ids = {
+            model: baker.make(model).pk + 1
+            for model in (Organization, User, OrganizationUser, Project, Team)
+        }
+        member = {
+            **test_org_user,
+            "id": str(ids[OrganizationUser]),
+            "user": {**test_org_user["user"], "id": str(ids[User])},
+        }
+        project = {**renamed_project, "id": str(ids[Project])}
+        # The member is a pending invite at first, then accepts and is promoted,
+        # then changes email.
+        email = "renamed@example.com"
+        accepted = {**member, "role": "manager"}
+        renamed = {
+            **accepted,
+            "email": email,
+            "user": {**member["user"], "email": email},
+        }
+        for org_user in ({**member, "user": None}, accepted, renamed):
+            self.set_mocks(
+                m,
+                org_users=[org_user],
+                project=project,
+                team_id=str(ids[Team]),
+                team_members=[{"email": org_user["email"]}],
+                org_id=str(ids[Organization]),
+            )
+            call_command("import", self.url, self.auth_token, self.org_name)
+
+        org_user = OrganizationUser.objects.get(pk=ids[OrganizationUser])
+        self.assertEqual(org_user.role, OrganizationUserRole.MANAGER)
+        self.assertEqual(org_user.user_id, ids[User])
+        self.assertEqual(org_user.user.email, email)
+        self.assertEqual(org_user.organization_id, ids[Organization])
+        self.assertEqual(org_user.organization.slug, "org")
+        team = Team.objects.get(pk=ids[Team])
+        self.assertEqual(list(team.members.all()), [org_user])
+        self.assertEqual([p.pk for p in team.projects.all()], [ids[Project]])
+        self.assertEqual(
+            [key.public_key.hex for key in team.projects.get().projectkey_set.all()],
+            [test_key["public"]],
+        )
+        for model, imported_id in ids.items():
+            with self.subTest(model=model.__name__):
+                self.assertGreater(baker.make(model).pk, imported_id)
+
+    @mock_aiohttp()
+    def test_import_command_matches_members(self, m):
+        """Rows that share an email or an id import without mixing up members."""
+        invite = {"id": "50", "email": "a@example.com", "role": "owner", "user": None}
+
+        def joined(pk, email):
+            user = {"id": "70", "email": email, "name": "A"}
+            return {"id": pk, "email": email, "role": "member", "user": user}
+
+        cases = {
+            "invite left over after joining": (
+                [[joined("51", "a@example.com"), invite]],
+                [(70, "member")],
+            ),
+            "invite accepted, with other case": (
+                [[invite], [joined("50", "A@example.com")]],
+                [(70, "member")],
+            ),
+            "invite accepted under another email": (
+                [[invite], [joined("50", "b@example.com")]],
+                [(None, "owner"), (70, "member")],
+            ),
+            "email changed to that of an invite": (
+                [[invite, joined("51", "b@example.com")]]
+                + [[joined("51", "a@example.com")]],
+                [(None, "owner"), (70, "member")],
+            ),
+        }
+        for name, (runs, expected) in cases.items():
+            with self.subTest(name):
+                OrganizationUser.objects.all().delete()
+                User.objects.all().delete()
+                for org_users in runs:
+                    self.set_mocks(m, org_users=org_users)
+                    call_command("import", self.url, self.auth_token, self.org_name)
+                self.assertCountEqual(
+                    [
+                        (member.user_id, member.get_role())
+                        for member in OrganizationUser.objects.all()
+                    ],
+                    expected,
+                )
+
+    @mock_aiohttp()
+    def test_import_command_does_not_move_a_sequence_back(self, m):
+        deleted = baker.make("teams.Team")
+        deleted_id = deleted.pk
+        deleted.delete()
+        self.set_mocks(m)
+
+        call_command("import", self.url, self.auth_token, self.org_name)
+
+        self.assertGreater(baker.make("teams.Team").pk, deleted_id)
+
+    @mock_aiohttp()
+    def test_import_command_with_slugs_it_cannot_keep(self, m):
+        """A slug that is reserved or taken is replaced, on every run.
+
+        The project still gets its key and its team, which refer to it by the
+        remote's slug.
+        """
+        Organization.objects.create(pk=2, name="org")
+        for _ in range(2):
+            self.set_mocks(m, project={"id": "1", "slug": "new", "name": "Backend"})
+            call_command("import", self.url, self.auth_token, self.org_name)
+
+            self.assertEqual(Organization.objects.get(pk=1).slug, "renamed-org")
+            project = Project.objects.get(pk=1)
+            self.assertEqual(project.slug, "backend")
+            self.assertEqual(
+                project.projectkey_set.get().public_key.hex, test_key["public"]
+            )
+            self.assertEqual(project.teams.get().slug, "team")
+
     def log_in(self):
         self.create_logged_in_user()
         self.organization.slug = self.org_name
@@ -314,6 +445,7 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
             org_users=[{**test_org_user, "id": str(other_member.id)}],
             project={**test_project, "id": str(other_project.id)},
             team_id=str(other_team.id),
+            team_members=[{"email": other_member.user.email}],
         )
 
         res = self.post_import()
@@ -323,6 +455,11 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
             row.refresh_from_db()
             self.assertEqual(row.organization_id, other_org.id)
         self.assertEqual(other_project.slug, other_slug)
+        self.assertFalse(
+            Team.objects.get(organization=self.organization, slug="team")
+            .members.filter(organization=other_org)
+            .exists()
+        )
         self.assertTrue(
             Project.objects.filter(
                 organization=self.organization,
@@ -337,51 +474,35 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
         )
 
     @mock_aiohttp()
-    def test_view_reads_values_by_key_not_position(self, m):
-        """A row with reordered keys can't move its values into other columns."""
+    def test_view_ignores_the_remote_choice_of_org_and_user(self, m):
+        """The importer sets the organization; keys the remote adds do nothing."""
         other_org = baker.make("organizations_ext.Organization")
         self.log_in()
-        self.org_user.role = OrganizationUserRole.MANAGER
-        self.org_user.save()
-        org_id = other_org.id
-        # In each second row, the remote's values sit where the first row has
-        # the columns the importer sets itself.
-        members = [
-            {
-                "user": None,
-                "organization": 0,
-                "role": "member",
-                "email": "a@example.com",
-            }
-            | {"x": 0, "y": 0, "z": 0},
-            {"x": self.user.id, "y": org_id, "z": 3, "email": "b@example.com"}
-            | {"user": None, "organization": 0, "role": "member"},
-        ]
-        projects = [
-            {"slug": "one", "name": "one", "organization": 0, "x": 0},
-            {"slug": "two", "name": "two", "x": org_id, "organization": 0},
-        ]
-        teams = [
-            {"slug": "a", "organization": 0, "projects": [], "x": 0},
-            {"slug": "b", "x": org_id, "projects": [], "organization": 0},
-        ]
-        m.get(self.url + "/api/0/", payload={"user": {"username": "foo"}})
-        m.get(self.url + self.importer.organization_users_url, payload=members)
-        m.get(self.url + self.importer.projects_url, payload=projects)
-        m.get(self.url + self.importer.teams_url, payload=teams)
-        for team in teams:
-            m.get(self.url + f"/api/0/teams/org/{team['slug']}/members/", payload=[])
+        extra = {"organization": other_org.id, "organization_id": other_org.id}
+        self.set_mocks(
+            m,
+            org_users=[
+                {
+                    **test_org_user,
+                    **extra,
+                    "user": {**test_org_user["user"], "id": self.user.id},
+                    "user_id": self.user.id,
+                }
+            ],
+            project={**test_project, **extra},
+            team_extra=extra,
+        )
 
         self.assertEqual(self.post_import().status_code, 200)
 
         for model in (OrganizationUser, Project, Team):
             with self.subTest(model=model.__name__):
                 self.assertFalse(model.objects.filter(organization=other_org).exists())
-        member = OrganizationUser.objects.get(
-            organization=self.organization, email="b@example.com"
+        self.assertIsNone(
+            OrganizationUser.objects.get(
+                organization=self.organization, email=test_org_user["email"]
+            ).user_id
         )
-        self.assertEqual(member.role, OrganizationUserRole.MEMBER)
-        self.assertIsNone(member.user_id)
 
     @mock_aiohttp()
     def test_view_keeps_the_remote_slug_when_it_differs_from_the_name(self, m):
@@ -510,9 +631,6 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
                 m.get(self.url + "/api/0/", payload={"user": {"username": "foo"}})
                 m.get(self.url + self.importer.organization_users_url, payload=[])
                 m.get(self.url + self.importer.projects_url, payload=projects)
-                m.get(
-                    self.url + "/api/0/projects/org/project/keys/", payload=[test_key]
-                )
                 m.get(self.url + self.importer.teams_url, payload=[])
                 self.assertEqual(self.post_import().status_code, 200)
         self.assertTrue(
@@ -559,6 +677,34 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
                 self.assertIn("502", res.json()["detail"])
 
     @mock_aiohttp()
+    def test_view_reports_malformed_remote_data(self, m):
+        self.log_in()
+        # Teams first: a run that stops earlier leaves its team response queued.
+        for field, overrides in (
+            ("slug", {"team_extra": {"slug": "a/b"}}),
+            ("name", {"project": {**test_project, "name": "x" * 65}}),
+        ):
+            with self.subTest(field=field):
+                self.set_mocks(m, **overrides)
+                res = self.post_import()
+                self.assertEqual(res.status_code, 400)
+                self.assertIn(field, res.json()["detail"])
+
+    @mock_aiohttp()
+    async def test_fetch_stops_at_the_first_bad_row(self, m):
+        """An error for each row of a large list would take far more memory."""
+        self.importer.url = self.url
+        for schema, payload in (
+            (RemoteProject, [0, 0]),
+            (RemoteTeam, [{"id": 1, "slug": "team", "projects": [0, 0]}]),
+        ):
+            with self.subTest(schema=schema.__name__):
+                m.get(self.url + "/rows/", payload=payload)
+                with self.assertRaises(ImporterException) as caught:
+                    await self.importer.fetch(schema, "/rows/")
+                self.assertEqual(caught.exception.__cause__.error_count(), 1)
+
+    @mock_aiohttp()
     def test_view_refuses_a_deleted_project_slug(self, m):
         """A deleted project still holds its slug; importing into it would vanish."""
         self.log_in()
@@ -572,9 +718,6 @@ class ImporterTestCase(GlitchTipTestCaseMixin, TestCase):
 
         self.assertEqual(res.status_code, 400)
         self.assertIn(test_project["slug"], res.json()["detail"])
-        self.assertFalse(
-            deleted.projectkey_set.filter(public_key=test_key["public"]).exists()
-        )
 
     @mock_aiohttp()
     async def test_invalid_org(self, m):

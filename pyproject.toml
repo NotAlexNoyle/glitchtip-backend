@@ -22,7 +22,6 @@ dependencies = [
     # 6.1. 2.4.0 declares no Django constraint at all, so it will not fail
     # loudly on a future Django bump — re-check it whenever Django moves.
     "django-prometheus~=2.2",
-    "django-import-export~=4.1",
     # Library-only: psycopg.sql composition and Jsonb/Json parameter
     # wrappers, plus the import Django's stock postgresql backend performs.
     # No database I/O flows through psycopg
