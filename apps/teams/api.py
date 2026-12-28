@@ -206,7 +206,8 @@ async def modify_member_for_team(
         await team.members.aadd(team.target_id)
     else:
         await team.members.aremove(team.target_id)
-    # Read again: the change moves is_member and member_count.
+    # `team` was loaded before the change, so its is_member and member_count
+    # are out of date.
     return await annotate_team_details(qs, user_id).aget(id=team.id)
 
 
