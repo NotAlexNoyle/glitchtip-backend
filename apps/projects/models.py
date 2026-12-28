@@ -4,8 +4,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.core.validators import MaxValueValidator
 from django.db import models
-from django.db.models import Count, Q, QuerySet
-from django.db.models.functions import Cast
+from django.db.models import Exists, OuterRef, QuerySet
 
 from apps.observability.utils import clear_metrics_cache
 from glitchtip.base_models import (
@@ -73,18 +72,15 @@ class Project(OrgScopedModel, CreatedModel, SoftDeleteModel):
     @classmethod
     def annotate_is_member(cls, queryset: QuerySet, user_id: int):
         """Add is_member boolean annotate to Project queryset"""
+        # avoid circular import
+        from apps.organizations_ext.models import OrganizationUser
+
         return queryset.annotate(
-            is_member=Cast(
-                Cast(  # Postgres can cast int to bool, but not bigint to bool
-                    Count(
-                        "teams__members",
-                        filter=Q(teams__members__user_id=user_id),
-                        distinct=True,
-                    ),
-                    output_field=models.IntegerField(),
-                ),
-                output_field=models.BooleanField(),
-            ),
+            is_member=Exists(
+                OrganizationUser.objects.filter(
+                    teams__projects=OuterRef("pk"), user_id=user_id
+                )
+            )
         )
 
     def save(self, *args, **kwargs):

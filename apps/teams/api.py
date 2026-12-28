@@ -59,13 +59,7 @@ def annotate_team_details(qs: QuerySet[Team], user_id: int, add_projects=True):
         qs = qs.prefetch_related(
             Prefetch(
                 "projects",
-                queryset=Project.objects.annotate(
-                    is_member=Exists(
-                        OrganizationUser.objects.filter(
-                            teams__members=OuterRef("pk"), user_id=user_id
-                        )
-                    ),
-                ),
+                queryset=Project.annotate_is_member(Project.objects, user_id),
             )
         )
     return qs

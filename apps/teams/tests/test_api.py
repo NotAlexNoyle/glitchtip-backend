@@ -21,6 +21,21 @@ class TeamAPITestCase(TestCase):
         res = await self.async_client.get(url)
         self.assertContains(res, team.slug)
 
+    async def test_retrieve_project_is_member(self):
+        # Two projects, so that one id matching a member's id can't pass.
+        projects = await baker.amake(
+            "projects.Project", organization=self.organization, _quantity=2
+        )
+        team = await baker.amake(
+            "teams.Team",
+            organization=self.organization,
+            members=[self.org_user],
+            projects=projects,
+        )
+        url = reverse("api:get_team", args=[self.organization.slug, team.slug])
+        res = await self.async_client.get(url)
+        self.assertEqual([p["isMember"] for p in res.json()["projects"]], [True, True])
+
     async def test_delete(self):
         team = await baker.amake("teams.Team", organization=self.organization)
         url = reverse("api:delete_team", args=[self.organization.slug, team.slug])
