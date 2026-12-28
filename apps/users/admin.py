@@ -3,13 +3,11 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.db.models.functions import Collate
 from django.utils.translation import gettext_lazy as _
-from import_export.admin import ImportExportModelAdmin
 
 from .models import User
-from .resources import UserResource
 
 
-class UserAdmin(BaseUserAdmin, ImportExportModelAdmin):
+class UserAdmin(BaseUserAdmin):
     ordering = ("email",)
     list_display = (
         "email",
@@ -55,7 +53,6 @@ class UserAdmin(BaseUserAdmin, ImportExportModelAdmin):
     )
     search_fields = ("email_deterministic", "name")
     readonly_fields = ("analytics",)
-    resource_class = UserResource
 
     def get_queryset(self, request):
         return (

@@ -729,7 +729,6 @@ INSTALLED_APPS += [
     "apps.event_ingest",
     "apps.mcp",
     "apps.oauth",
-    "import_export",  # Contains import management command, keep under apps.importer
 ]
 
 # Ensure no one uses runsslserver in production

@@ -1,10 +1,8 @@
 from django import forms
 from django.contrib import admin
 from django.core.exceptions import ValidationError
-from import_export.admin import ImportExportModelAdmin
 
 from .models import Team
-from .resources import TeamResource
 
 
 class TeamForm(forms.ModelForm):
@@ -23,13 +21,12 @@ class TeamForm(forms.ModelForm):
         return cleaned_data
 
 
-class TeamAdmin(ImportExportModelAdmin):
+class TeamAdmin(admin.ModelAdmin):
     form = TeamForm
     search_fields = ("slug",)
     list_display = ("slug", "organization")
     raw_id_fields = ("organization",)
     filter_horizontal = ("members", "projects")
-    resource_class = TeamResource
 
 
 admin.site.register(Team, TeamAdmin)

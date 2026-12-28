@@ -1,8 +1,6 @@
 from django.contrib import admin
-from import_export.admin import ImportExportModelAdmin
 
 from .models import Project, ProjectKey, UserProjectAlert
-from .resources import ProjectResource
 
 
 class ProjectKeyInline(admin.StackedInline):
@@ -11,12 +9,11 @@ class ProjectKeyInline(admin.StackedInline):
     readonly_fields = ("dsn",)
 
 
-class ProjectAdmin(ImportExportModelAdmin):
+class ProjectAdmin(admin.ModelAdmin):
     search_fields = ("name",)
     list_display = ("name", "organization")
     raw_id_fields = ("organization",)
     inlines = [ProjectKeyInline]
-    resource_class = ProjectResource
 
 
 class UserProjectAlertAdmin(admin.ModelAdmin):
