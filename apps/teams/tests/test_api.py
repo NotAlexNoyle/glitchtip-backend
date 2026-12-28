@@ -21,6 +21,21 @@ class TeamAPITestCase(TestCase):
         res = await self.async_client.get(url)
         self.assertContains(res, team.slug)
 
+    async def test_retrieve_project_is_member(self):
+        # Two projects, so that one id matching a member's id can't pass.
+        projects = await baker.amake(
+            "projects.Project", organization=self.organization, _quantity=2
+        )
+        team = await baker.amake(
+            "teams.Team",
+            organization=self.organization,
+            members=[self.org_user],
+            projects=projects,
+        )
+        url = reverse("api:get_team", args=[self.organization.slug, team.slug])
+        res = await self.async_client.get(url)
+        self.assertEqual([p["isMember"] for p in res.json()["projects"]], [True, True])
+
     async def test_delete(self):
         team = await baker.amake("teams.Team", organization=self.organization)
         url = reverse("api:delete_team", args=[self.organization.slug, team.slug])
@@ -146,6 +161,27 @@ class TeamAPITestCase(TestCase):
         )
         self.assertEqual(res.status_code, 201)
         self.assertEqual(await team.members.acount(), 2)
+
+    async def test_join_and_leave_responses_are_current(self):
+        projects = await baker.amake(
+            "projects.Project", organization=self.organization, _quantity=2
+        )
+        team = await baker.amake(
+            "teams.Team", organization=self.organization, projects=projects
+        )
+        args = [self.organization.slug, "me", team.slug]
+        for method, route, joined in (
+            (self.async_client.post, "add_member_to_team", True),
+            (self.async_client.delete, "delete_member_from_team", False),
+        ):
+            with self.subTest(route):
+                res = await method(reverse(f"api:{route}", args=args))
+                data = res.json()
+                self.assertEqual(data["isMember"], joined)
+                self.assertEqual(data["memberCount"], int(joined))
+                self.assertEqual(
+                    [p["isMember"] for p in data["projects"]], [joined, joined]
+                )
 
     async def test_delete_member_from_team(self):
         team = await baker.amake(

@@ -59,13 +59,7 @@ def annotate_team_details(qs: QuerySet[Team], user_id: int, add_projects=True):
         qs = qs.prefetch_related(
             Prefetch(
                 "projects",
-                queryset=Project.objects.annotate(
-                    is_member=Exists(
-                        OrganizationUser.objects.filter(
-                            teams__members=OuterRef("pk"), user_id=user_id
-                        )
-                    ),
-                ),
+                queryset=Project.annotate_is_member(Project.objects, user_id),
             )
         )
     return qs
@@ -185,7 +179,9 @@ async def modify_member_for_team(
     )
     team = await aget_object_or_404(
         annotate_actor_role(
-            annotate_team_details(qs, user_id), user_id, "organization_id"
+            annotate_team_details(qs, user_id, add_projects=False),
+            user_id,
+            "organization_id",
         ).annotate(
             target_id=Subquery(target.values("id")[:1]),
             target_user_id=Subquery(target.values("user_id")[:1]),
@@ -208,10 +204,11 @@ async def modify_member_for_team(
 
     if add_member:
         await team.members.aadd(team.target_id)
-        team.is_member = True
     else:
         await team.members.aremove(team.target_id)
-    return team
+    # `team` was loaded before the change, so its is_member and member_count
+    # are out of date.
+    return await annotate_team_details(qs, user_id).aget(id=team.id)
 
 
 # Tokens need team:write or team:admin; the gate admits every role, because
