@@ -40,9 +40,10 @@ from glitchtip.ingest_asgi import INGEST_MIDDLEWARE
 from glitchtip.internal_transport import InternalTransport, _processing_internal
 from glitchtip.partition_manager import PartitionManager, UUID7Helper
 from glitchtip.settings import _is_self_referencing_dsn
+from glitchtip.test_utils.test_case import AsyncQueryCountMixin
 
 
-class SettingsTestCase(TestCase):
+class SettingsTestCase(AsyncQueryCountMixin, TestCase):
     def setUp(self):
         self.url = reverse("api:get_settings")
 
@@ -950,8 +951,9 @@ class DatabaseSettingsTestCase(TestCase):
         self.assertIsNone(db_settings.get("CONN_MAX_AGE"))
         self.assertEqual(db_settings.get("CONN_HEALTH_CHECKS"), False)
         self.assertEqual(db_settings.get("DISABLE_SERVER_SIDE_CURSORS"), True)
-        # In TESTING mode, pool is explicitly set to False
-        self.assertEqual(db_settings.get("OPTIONS", {}).get("pool"), False)
+        # Tests need the pool: without it async_connections can't see the rows
+        # a TestCase creates (see the TESTING block in settings.py).
+        self.assertTrue(db_settings.get("OPTIONS", {}).get("pool"))
         # Guard against a typo or accidental SQLite fallback. The Rust
         # driver is the only supported database engine.
         self.assertEqual(db_settings.get("ENGINE"), "gt_rust.django_backend")
@@ -2056,8 +2058,13 @@ class AsyncConnectionRecyclingTestCase(SimpleTestCase):
         logging.disable(logging.NOTSET)
         self.addCleanup(logging.disable, logging.WARNING)
 
-        with self.assertLogs("glitchtip.async_db", level="WARNING"):
-            await recycle_async_connections()
+        try:
+            with self.assertLogs("glitchtip.async_db", level="WARNING"):
+                await recycle_async_connections()
+        finally:
+            # The driver shares this flag with the sync connection, so left
+            # set it would put every later test inside a transaction.
+            original.in_atomic_block = False
 
         original.close.assert_not_awaited()
         self.assertIs(async_connections["default"], original)

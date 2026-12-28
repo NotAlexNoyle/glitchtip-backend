@@ -1649,8 +1649,9 @@ if TESTING:
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
     for db_config in DATABASES.values():
         db_config["CONN_MAX_AGE"] = None
-        if "OPTIONS" in db_config:
-            db_config["OPTIONS"]["pool"] = False
+        # Pooled, as in production: only then does the driver put sync and async
+        # queries in one transaction, so a TestCase's rows are visible to both.
+        db_config["OPTIONS"]["pool"] = {"min_size": 0, "max_size": 4, "timeout": 10}
     TASKS = {
         "default": {
             "BACKEND": "django_vtasks.backends.immediate.ImmediateBackend",

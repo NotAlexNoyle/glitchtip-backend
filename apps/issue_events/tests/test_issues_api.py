@@ -2097,8 +2097,6 @@ class IssueEventTagsAPITestCase(GlitchTestCase):
         res = await self.async_client.get(url + "?key=foo")
         self.assertEqual(len(res.json()), 1)
 
-    # Kept synchronous: assertNumQueries cannot observe queries issued on the
-    # async DB connection used by the async test client.
     def test_issue_tags_performance(self):
         issue = baker.make("issue_events.Issue", project=self.project)
         key_foo = baker.make("issue_events.TagKey", key="foo")
@@ -2419,8 +2417,6 @@ class ShortIdAPITestCase(GlitchTestCase):
 
         self.assertEqual(res.status_code, 404)
 
-    # Kept synchronous: assertNumQueries cannot observe queries issued on the
-    # async DB connection used by the async test client.
     def test_lookup_query_count(self):
         """Membership, role and the org slug all ride on the one issue query."""
         make_issue(project=self.app_project, short_id=42)
