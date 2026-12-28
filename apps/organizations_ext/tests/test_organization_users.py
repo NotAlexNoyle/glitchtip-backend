@@ -4,9 +4,10 @@ from urllib.parse import urlparse
 
 from django.core import mail
 from django.core.cache import cache
-from django.db import transaction
+from django.db import connection, transaction
 from django.http import HttpResponse
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import clear_script_prefix, reverse, set_script_prefix
 from django.utils.http import base36_to_int, int_to_base36
 from model_bakery import baker
@@ -14,7 +15,7 @@ from model_bakery import baker
 from .. import api
 from ..constants import OrganizationUserRole
 from ..invites import InvitationTokenGenerator
-from ..models import OrganizationOwner, OrganizationUser
+from ..models import OrganizationUser
 
 
 class OrganizationUsersTestCase(TestCase):
@@ -515,8 +516,7 @@ class OrganizationUsersTestCase(TestCase):
         )
 
     async def test_organization_users_delete_primary_owner(self):
-        """A co-owner can't remove the designated owner, which would delete the
-        OrganizationOwner record with it."""
+        """A co-owner can't remove the billing contact without a transfer first."""
         co_owner = await baker.amake("users.user")
         await self.organization.aadd_user(co_owner, role=OrganizationUserRole.OWNER)
         await self.async_client.aforce_login(co_owner)
@@ -524,11 +524,8 @@ class OrganizationUsersTestCase(TestCase):
         url = self.get_org_member_detail_url(self.organization.slug, self.org_user.pk)
         res = await self.async_client.delete(url)
         self.assertContains(res, "Transfer ownership first.", status_code=400)
-        self.assertTrue(
-            await OrganizationOwner.objects.filter(
-                organization=self.organization, organization_user=self.org_user
-            ).aexists()
-        )
+        await self.org_user.arefresh_from_db()
+        self.assertTrue(self.org_user.is_billing_contact)
 
     async def test_organization_users_delete_without_permissions(self):
         self.org_user.role = OrganizationUserRole.ADMIN
@@ -650,28 +647,27 @@ class OrganizationUsersTestCase(TestCase):
             + "set_owner/"
         )
         self.org_user.role = OrganizationUserRole.MANAGER
-        await self.org_user.asave()
+        await self.org_user.asave(update_fields=["role"])
         res = await self.async_client.post(url)
         self.assertEqual(
             res.status_code, 403, "Can't set self as owner with only manager role"
         )
 
         self.org_user.role = OrganizationUserRole.OWNER
-        await self.org_user.asave()
+        await self.org_user.asave(update_fields=["role"])
         res = await self.async_client.post(url)
         self.assertTrue(res.json()["isOwner"], "Owner role may set org member as owner")
-        self.assertEqual(await self.organization.owners.acount(), 1)
 
     async def test_organization_members_set_owner_as_designated_owner(self):
         """
-        The designated OrganizationOwner may transfer ownership even without
-        the owner role; set_owner moves the owner record, not the role.
+        The billing contact may transfer the designation even without the owner
+        role; set_owner moves the designation, not the role.
         """
         other_user = await baker.amake("users.user")
         other_org_user = await self.organization.aadd_user(other_user)
-        await self.organization.achange_owner(other_org_user)
+        await self.organization.set_billing_contact(other_org_user)
         other_org_user.role = OrganizationUserRole.MANAGER
-        await other_org_user.asave()
+        await other_org_user.asave(update_fields=["role"])
         await self.async_client.aforce_login(other_user)
 
         url = (
@@ -683,3 +679,40 @@ class OrganizationUsersTestCase(TestCase):
             res.json()["isOwner"],
             "Designated owner may transfer ownership without the owner role",
         )
+
+    async def test_set_owner_without_billing_contact(self):
+        """An organization with no contact, such as one made by the importer,
+        still lists its members, and an owner can choose a contact."""
+        await self.organization.organization_users.aupdate(is_billing_contact=False)
+        res = await self.async_client.get(self.members_url)
+        self.assertEqual([member["isOwner"] for member in res.json()], [False])
+
+        manager = await baker.amake("users.user")
+        await self.organization.aadd_user(manager, OrganizationUserRole.MANAGER)
+        url = (
+            self.get_org_member_detail_url(self.organization.slug, self.org_user.pk)
+            + "set_owner/"
+        )
+
+        await self.async_client.aforce_login(manager)
+        res = await self.async_client.post(url)
+        self.assertEqual(res.status_code, 403)
+
+        await self.async_client.aforce_login(self.user)
+        res = await self.async_client.post(url)
+        self.assertTrue(res.json()["isOwner"])
+
+    def test_role_update_does_not_write_billing_contact(self):
+        """Otherwise a role change that loaded the member before a transfer
+        would undo the transfer."""
+        member = self.organization.add_user(baker.make("users.user"))
+        with CaptureQueriesContext(connection) as queries:
+            res = self.client.put(
+                self.get_org_member_detail_url(self.organization.slug, member.pk),
+                {"orgRole": "admin", "teamRoles": []},
+                content_type="application/json",
+            )
+        self.assertEqual(res.json()["role"], "admin")
+        updates = [q["sql"] for q in queries if q["sql"].startswith("UPDATE")]
+        self.assertEqual(len(updates), 1)
+        self.assertNotIn("is_billing_contact", updates[0])

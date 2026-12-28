@@ -1,6 +1,8 @@
 from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.contrib import admin
+from django.core.exceptions import ValidationError
+from django.forms import BaseInlineFormSet
 from django.utils.html import format_html
 
 from apps.stripe.models import StripeSubscription
@@ -8,7 +10,6 @@ from apps.stripe.utils import get_stripe_link
 
 from .models import (
     Organization,
-    OrganizationOwner,
     OrganizationSocialApp,
     OrganizationUser,
     get_current_period_dates,
@@ -21,14 +22,24 @@ ORGANIZATION_LIST_FILTER = (
 )
 
 
-class OwnerInline(admin.StackedInline):
-    model = OrganizationOwner
-    raw_id_fields = ("organization_user",)
+class OrganizationUserFormSet(BaseInlineFormSet):
+    def clean(self):
+        super().clean()
+        # Each form is validated against the database, not against the others.
+        contacts = [
+            form
+            for form in self.forms
+            if form.cleaned_data.get("is_billing_contact")
+            and not form.cleaned_data.get("DELETE")
+        ]
+        if len(contacts) > 1:
+            raise ValidationError("Choose only one billing contact.")
 
 
 class OrganizationUserInline(admin.StackedInline):
     raw_id_fields = ("user",)
     model = OrganizationUser
+    formset = OrganizationUserFormSet
     extra = 0
 
 
@@ -56,7 +67,7 @@ class OrganizationAdmin(admin.ModelAdmin):
         "total_events",
     )
     list_filter = ORGANIZATION_LIST_FILTER
-    inlines = [OrganizationUserInline, OwnerInline]
+    inlines = [OrganizationUserInline]
     show_full_result_count = False
 
     def get_readonly_fields(self, request, obj=None):

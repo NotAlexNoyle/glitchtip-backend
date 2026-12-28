@@ -2,7 +2,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db.models import Exists, OuterRef, QuerySet
 from django.db.utils import IntegrityError
-from django.http import HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import aget_object_or_404
 from django.utils import timezone
 from ninja import Router, Status
@@ -23,7 +23,7 @@ from glitchtip.api.permissions import (
 
 from .constants import OrganizationUserRole
 from .invites import InvitationTokenGenerator
-from .models import Organization, OrganizationOwner, OrganizationUser
+from .models import Organization, OrganizationUser
 from .queryset_utils import (
     annotate_actor_role,
     get_organizations_queryset,
@@ -317,12 +317,7 @@ async def delete_organization_member(
     """Remove member (user) from organization"""
     user_id = request.auth.user_id
     org_user = await aget_object_or_404(
-        annotate_actor_role(qs, user_id, "organization_id").annotate(
-            is_owner=Exists(
-                OrganizationOwner.objects.filter(organization_user=OuterRef("pk"))
-            )
-        ),
-        id=member_id,
+        annotate_actor_role(qs, user_id, "organization_id"), id=member_id
     )
     is_self = org_user.user_id == user_id
     if not is_self:
@@ -331,8 +326,7 @@ async def delete_organization_member(
                 403, "Removing another member requires the manager role or above."
             )
         check_role_ceiling(org_user.actor_role, org_user.role)
-    # Deleting the member would cascade to the OrganizationOwner record.
-    if org_user.is_owner:
+    if org_user.is_billing_contact:
         raise HttpError(400, "User is organization owner. Transfer ownership first.")
     try:
         await org_user.adelete()
@@ -384,7 +378,9 @@ async def update_organization_member(
         .aexists()
     ):
         raise ValidationError("Organization must have at least one owner")
-    await member.asave()
+    # Only the role: saving a stale is_billing_contact would undo a concurrent
+    # transfer.
+    await member.asave(update_fields=["role", "modified"])
     return member
 
 
@@ -401,39 +397,47 @@ async def set_organization_owner(
     member_id: int,
 ):
     """
-    Set this team member as the one and only one Organization owner
-    Only an existing Owner or user with the "org:admin" scope is able to perform this.
+    Make this member the organization's billing contact, shown as its account owner
+    The current contact and members with the owner role may do this.
     GlitchTip specific API, no sentry api compatibility
     """
     user_id = request.auth.user_id
-    new_owner = await aget_object_or_404(
+    member = await aget_object_or_404(
         annotate_actor_role(
-            select_organization_user_details(qs).prefetch_related("teams"),
+            select_organization_user_details(qs)
+            .select_related("organization")
+            .prefetch_related("teams"),
             user_id,
             "organization_id",
-        ).select_related("organization__owner__organization_user"),
+        ).annotate(
+            actor_is_billing_contact=Exists(
+                OrganizationUser.objects.filter(
+                    organization_id=OuterRef("organization_id"),
+                    user_id=user_id,
+                    is_billing_contact=True,
+                )
+            )
+        ),
         id=member_id,
     )
-    organization = new_owner.organization
-    old_owner = organization.owner.organization_user
     if not (
-        old_owner.user_id == user_id
-        or new_owner.actor_role == OrganizationUserRole.OWNER
+        member.actor_is_billing_contact
+        or member.actor_role == OrganizationUserRole.OWNER
     ):
         raise HttpError(403, "Only owner may set organization owner.")
 
-    await organization.achange_owner(new_owner)
-    # achange_owner saves a freshly loaded owner row; sync the cached
-    # relation so resolve_is_owner reflects the change in the response.
-    organization.owner.organization_user = new_owner
-    return new_owner
+    try:
+        await member.organization.set_billing_contact(member)
+    except OrganizationUser.DoesNotExist:
+        raise Http404
+    return member
 
 
 async def validate_token(org_user_id: int, token: str) -> OrganizationUser:
     """Validate invite token and return org user"""
     org_user = await aget_object_or_404(
         OrganizationUser.objects.all()
-        .select_related("organization__owner", "user")
+        .select_related("organization", "user")
         .prefetch_related("user__socialaccount_set"),
         pk=org_user_id,
     )
@@ -481,7 +485,7 @@ async def accept_invite(
             raise HttpError(403, "This invite has already been accepted")
     org_user = (
         await OrganizationUser.objects.filter(pk=org_user.pk)
-        .select_related("organization__owner", "user")
+        .select_related("organization", "user")
         .prefetch_related("user__socialaccount_set")
         .aget()
     )

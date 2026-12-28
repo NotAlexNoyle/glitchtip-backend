@@ -1,3 +1,4 @@
+import json
 from unittest import mock
 
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -5,7 +6,8 @@ from django.urls import reverse
 from model_bakery import baker
 
 from apps.organizations_ext.constants import OrganizationUserRole
-from apps.organizations_ext.models import EventCounts, OrganizationOwner
+from apps.organizations_ext.models import EventCounts
+from apps.stripe.client import create_customer
 
 
 class EventCountsTestCase(SimpleTestCase):
@@ -31,88 +33,68 @@ class EventCountsTestCase(SimpleTestCase):
 
 
 class OrganizationModelTestCase(TestCase):
-    async def test_email(self):
-        """Billing email address"""
-        user = await baker.amake("users.user")
-        organization = await baker.amake("organizations_ext.Organization")
-        await organization.aadd_user(user)
-
-        # Org 1 has two users and only one of which is an owner
-        user2 = await baker.amake("users.user")
-        organization2 = await baker.amake("organizations_ext.Organization")
-        await organization2.aadd_user(user2)
-        await organization.aadd_user(user2)
-
-        self.assertEqual(organization.email, user.email)
-        self.assertEqual(await organization.users.acount(), 2)
-        self.assertEqual(await organization.owners.acount(), 1)
-
-    async def test_achange_owner(self):
-        user = await baker.amake("users.user")
-        organization = await baker.amake("organizations_ext.Organization")
-        org_user = await organization.aadd_user(user)
-
-        user2 = await baker.amake("users.user")
-        org_user2 = await organization.aadd_user(user2)
-
-        owner = await OrganizationOwner.objects.aget(organization=organization)
-        self.assertEqual(owner.organization_user_id, org_user.pk)
-
-        await organization.achange_owner(org_user2)
-
-        # The existing owner row is updated in place, not replaced
-        new_owner = await OrganizationOwner.objects.select_related(
-            "organization_user"
-        ).aget(organization=organization)
-        self.assertEqual(new_owner.pk, owner.pk)
-        self.assertEqual(new_owner.organization_user, org_user2)
-
-    def test_email_missing_organization_owner_fallback(self):
-        """
-        When OrganizationOwner record is missing, email property should
-        fall back to first user with OWNER role and log a warning.
-        """
-        user = baker.make("users.user")
+    def test_billing_email(self):
         organization = baker.make("organizations_ext.Organization")
-        organization.add_user(user)
+        self.assertIsNone(organization.get_billing_email())
 
-        # Verify the owner exists first
-        self.assertTrue(
-            OrganizationOwner.objects.filter(organization=organization).exists()
+        first = organization.add_user(baker.make("users.user"))
+        second = organization.add_user(
+            baker.make("users.user"), OrganizationUserRole.OWNER
         )
-        self.assertEqual(organization.email, user.email)
-
-        # Delete the OrganizationOwner to simulate the data integrity issue
-        OrganizationOwner.objects.filter(organization=organization).delete()
-
-        # Refresh from DB to clear cached relation
-        organization.refresh_from_db()
-
-        # Verify fallback works and warning is logged
-        with mock.patch("apps.organizations_ext.models.logger") as mock_logger:
-            email = organization.email
-            self.assertEqual(email, user.email)
-            mock_logger.warning.assert_called_once()
-            self.assertIn("no OrganizationOwner", mock_logger.warning.call_args[0][0])
-
-    def test_email_no_owner_at_all(self):
-        """
-        When organization has no OrganizationOwner and no users with OWNER role,
-        email property should return None.
-        """
-        organization = baker.make("organizations_ext.Organization")
-
-        # Add a user but not as owner
-        user = baker.make("users.user")
-        baker.make(
+        member = organization.add_user(baker.make("users.user"))
+        invite = baker.make(
             "organizations_ext.OrganizationUser",
-            user=user,
             organization=organization,
-            role=OrganizationUserRole.MEMBER,
+            user=None,
+            email="invited@example.com",
+            role=OrganizationUserRole.OWNER,
         )
+        for name, contact, expected in (
+            ("owner", second, second),
+            ("plain member", member, member),
+            ("pending invite", invite, first),
+            ("none", None, first),
+        ):
+            with self.subTest(name):
+                members = organization.organization_users
+                members.update(is_billing_contact=False)
+                if contact:
+                    members.filter(pk=contact.pk).update(is_billing_contact=True)
+                self.assertEqual(organization.get_billing_email(), expected.user.email)
 
-        with mock.patch("apps.organizations_ext.models.logger"):
-            self.assertIsNone(organization.email)
+    async def test_new_stripe_customer_uses_billing_contact(self):
+        organization = await baker.amake("organizations_ext.Organization")
+        await organization.aadd_user(await baker.amake("users.user"))
+        contact = await organization.aadd_user(await baker.amake("users.user"))
+        await organization.set_billing_contact(contact)
+        with mock.patch(
+            "apps.stripe.client.stripe_post",
+            return_value=json.dumps(
+                {
+                    "object": "customer",
+                    "id": "cus_1",
+                    "email": None,
+                    "metadata": None,
+                    "name": None,
+                }
+            ),
+        ) as stripe_post:
+            await create_customer(organization)
+        self.assertEqual(stripe_post.call_args.args[1]["email"], contact.user.email)
+
+    async def test_first_user_joins_beside_invited_billing_contact(self):
+        """Only pending invites are left, and one of them is the contact."""
+        organization = await baker.amake("organizations_ext.Organization")
+        await baker.amake(
+            "organizations_ext.OrganizationUser",
+            organization=organization,
+            user=None,
+            email="invited@example.com",
+            is_billing_contact=True,
+        )
+        org_user = await organization.aadd_user(await baker.amake("users.user"))
+        self.assertEqual(org_user.role, OrganizationUserRole.OWNER)
+        self.assertFalse(org_user.is_billing_contact)
 
     async def test_slug_reserved_words(self):
         """Reserve some words for frontend routing needs"""

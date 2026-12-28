@@ -97,9 +97,7 @@ class OrganizationUserSchema(CamelSchema, ModelSchema):
 
     @staticmethod
     def resolve_is_owner(obj):
-        if owner := obj.organization.owner:
-            return owner.organization_user_id == obj.id
-        return False
+        return obj.is_billing_contact
 
 
 class OrganizationUserDetailSchema(OrganizationUserSchema):

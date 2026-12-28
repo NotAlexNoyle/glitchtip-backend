@@ -18,7 +18,7 @@ class ThrottleNoticeEmail(DetailEmail):
     model = Organization
 
     def get_email(self):
-        return self.object.email
+        return self.object.get_billing_email()
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)

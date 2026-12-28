@@ -6,7 +6,7 @@ from model_bakery import baker
 from apps.users.models import User
 
 from ..constants import OrganizationUserRole
-from ..models import Organization, OrganizationOwner
+from ..models import Organization
 
 
 class OrganizationMemberGuardTestCase(TransactionTestCase):
@@ -109,10 +109,10 @@ class MemberGuardEndpointTestCase(TransactionTestCase):
         self.assertTrue(User.objects.filter(id=self.user.id).exists())
         self.assertEqual(self.organization.users.count(), 1)
 
-    def test_delete_user_last_member_without_owner_record(self):
-        """Without an OrganizationOwner row the friendly owner check cannot
+    def test_delete_user_last_member_without_billing_contact(self):
+        """Without a billing contact the friendly owner check cannot
         fire; the trigger backstop must still surface as a 400, not a 500."""
-        OrganizationOwner.objects.filter(organization=self.organization).delete()
+        self.organization.organization_users.update(is_billing_contact=False)
 
         self.client.force_login(self.user)
         res = self.client.delete(reverse("api:delete_user", args=["me"]))
@@ -143,18 +143,15 @@ class MemberGuardEndpointTestCase(TransactionTestCase):
         self.assertTrue(User.objects.filter(id=self.user.id).exists())
 
     def test_delete_user_unaffected_by_pending_invite_owner(self):
-        """An unrelated org whose owner record points at a pending invite
+        """An unrelated org whose billing contact is a pending invite
         (user is NULL) must not block other users from deleting accounts."""
         other_org = baker.make("organizations_ext.Organization")
-        other_org.add_user(baker.make("users.user"))
-        invite = baker.make(
+        baker.make(
             "organizations_ext.OrganizationUser",
             organization=other_org,
             user=None,
             email="invited@example.com",
-        )
-        OrganizationOwner.objects.filter(organization=other_org).update(
-            organization_user=invite
+            is_billing_contact=True,
         )
         loner = baker.make("users.user")
 
@@ -163,8 +160,8 @@ class MemberGuardEndpointTestCase(TransactionTestCase):
         self.assertEqual(res.status_code, 204)
         self.assertFalse(User.objects.filter(id=loner.id).exists())
 
-    def test_remove_last_member_without_owner_record(self):
-        OrganizationOwner.objects.filter(organization=self.organization).delete()
+    def test_remove_last_member_without_billing_contact(self):
+        self.organization.organization_users.update(is_billing_contact=False)
 
         self.client.force_login(self.user)
         res = self.client.delete(
