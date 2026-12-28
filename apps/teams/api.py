@@ -179,7 +179,9 @@ async def modify_member_for_team(
     )
     team = await aget_object_or_404(
         annotate_actor_role(
-            annotate_team_details(qs, user_id), user_id, "organization_id"
+            annotate_team_details(qs, user_id, add_projects=False),
+            user_id,
+            "organization_id",
         ).annotate(
             target_id=Subquery(target.values("id")[:1]),
             target_user_id=Subquery(target.values("user_id")[:1]),
@@ -202,10 +204,10 @@ async def modify_member_for_team(
 
     if add_member:
         await team.members.aadd(team.target_id)
-        team.is_member = True
     else:
         await team.members.aremove(team.target_id)
-    return team
+    # Read again: the change moves is_member and member_count.
+    return await annotate_team_details(qs, user_id).aget(id=team.id)
 
 
 # Tokens need team:write or team:admin; the gate admits every role, because
