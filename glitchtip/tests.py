@@ -1613,6 +1613,7 @@ class CacheConfigTestCase(TestCase):
         self.assertEqual(info["cache_backend"], self.DB_CACHE_BACKEND)
         self.assertEqual(info["task_backend"], self.VTASKS_DB)
         self.assertEqual(info["database_engine"], "gt_rust.django_backend")
+        self.assertEqual(info["session_engine"], "glitchtip.sessions")
 
     def test_no_valkey_env_defaults_to_vcache(self):
         """When no VALKEY_URL/REDIS_URL is set at all, settings.py defaults to

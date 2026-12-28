@@ -1276,6 +1276,7 @@ else:  # Fallback to database cache
         }
     }
     INSTALLED_APPS.append("django.contrib.sessions")
+    SESSION_ENGINE = "glitchtip.sessions"
     if "django_vtasks.db" not in INSTALLED_APPS:
         INSTALLED_APPS.append("django_vtasks.db")
 

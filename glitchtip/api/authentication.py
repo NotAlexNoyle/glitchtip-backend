@@ -76,7 +76,8 @@ class TokenAuth(HttpBearer):
 
     async def authenticate(self, request: HttpRequest, key: str) -> Auth | None:
         try:
-            token = await APIToken.objects.aget(token=key, user__is_active=True)
+            # async_objects for the routes that are native, see org_scoped
+            token = await APIToken.async_objects.aget(token=key, user__is_active=True)
         except APIToken.DoesNotExist:
             return None
 

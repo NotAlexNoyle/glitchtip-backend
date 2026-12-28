@@ -23,7 +23,11 @@ ORG_NOT_FOUND = "Organization not found."
 ORG_PARAM = "organization_id_or_slug"
 
 
-async def resolve_org_id(segment: str) -> int:
+def _manager(model, native: bool):
+    return model.async_objects if native else model._default_manager
+
+
+async def resolve_org_id(segment: str, native: bool = False) -> int:
     """The org id a path segment names: all digits is an id, anything else a slug.
 
     An id costs no query; a slug costs one lookup. A miss is ``NO_ORG_ID``, so
@@ -37,7 +41,8 @@ async def resolve_org_id(segment: str) -> int:
         org_id = int(segment)
         return org_id if org_id <= MAX_ORG_ID else NO_ORG_ID
     org_id = await (
-        Organization.objects.filter(slug=segment, is_deleted=False)
+        _manager(Organization, native)
+        .filter(slug=segment, is_deleted=False)
         .values_list("id", flat=True)
         .afirst()
     )
@@ -50,9 +55,12 @@ class OrgScope:
     org_id: int
     required: frozenset[Scopes]
     roles: tuple[int, ...]  # role values holding any required scope
+    native: bool = False  # see org_scoped
 
     @classmethod
-    async def from_request(cls, request, required, roles, kwargs) -> "OrgScope":
+    async def from_request(
+        cls, request, required, roles, kwargs, native=False
+    ) -> "OrgScope":
         """Token ceiling, then the scope the view will be gated by.
 
         Publishes itself on the request: ``OrgScopedHttpRequest`` promises
@@ -69,8 +77,8 @@ class OrgScope:
                 )
             roles = tuple(i for i, r in enumerate(ROLES) if effective & r["scopes"])
 
-        org_id = await resolve_org_id(kwargs[ORG_PARAM])
-        scope = cls(request.auth.user_id, org_id, required, roles)
+        org_id = await resolve_org_id(kwargs[ORG_PARAM], native)
+        scope = cls(request.auth.user_id, org_id, required, roles, native)
         request.org_scope = scope  # set before the view runs
         return scope
 
@@ -106,7 +114,8 @@ class OrgScope:
 
     async def explain_miss(self) -> HttpError | None:
         membership_role = await (
-            OrganizationUser.objects.filter(
+            _manager(OrganizationUser, self.native)
+            .filter(
                 user_id=self.user_id,
                 organization_id=self.org_id,
                 organization__is_deleted=False,
@@ -150,7 +159,9 @@ def _resolve_roles(scopes: list[Scopes]) -> tuple[frozenset[Scopes], tuple[int, 
     return required, roles
 
 
-def org_scoped(scopes: list[Scopes], model: type[OrgScopedModel]):
+def org_scoped(
+    scopes: list[Scopes], model: type[OrgScopedModel], *, native: bool = False
+):
     """Hand the view ``qs``: the undeleted rows of ``model`` the caller may reach.
 
     Only ``qs`` is gated; ``Model.objects`` in the view is not. (List routes
@@ -158,6 +169,13 @@ def org_scoped(scopes: list[Scopes], model: type[OrgScopedModel]):
 
     ``organization_id_or_slug`` carries the org's id or its slug (see
     ``resolve_org_id``).
+
+    ``native`` runs the gate on the event loop and makes ``qs`` an
+    ``async_objects`` queryset. Set it only when every query in the view uses
+    ``async_objects`` too: a sync query keeps its connection until the request
+    ends, so an async one after it waits for a second, and under load they all
+    wait for each other. Not for routes that return many rows, either: that same
+    connection is what limits how many results are in memory at once.
     """
     required, roles = _resolve_roles(scopes)
     _require_scoped_model(model, "org_scoped")
@@ -180,8 +198,10 @@ def org_scoped(scopes: list[Scopes], model: type[OrgScopedModel]):
 
         @wraps(view)  # ninja reads the signature for path params
         async def gated(request, **kwargs):
-            scope = await OrgScope.from_request(request, required, roles, kwargs)
-            qs = scope.apply(model._default_manager.all())
+            scope = await OrgScope.from_request(
+                request, required, roles, kwargs, native
+            )
+            qs = scope.apply(_manager(model, native).all())
             try:
                 return await view(request, qs=qs, **kwargs)
             except Http404:

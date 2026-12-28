@@ -33,6 +33,7 @@ from glitchtip.checks import (
     check_undeleted_through,
     registered_models,
 )
+from glitchtip.test_utils.test_case import AsyncQueryCountMixin
 
 
 class OrgScopedModelDeclarationTestCase(SimpleTestCase):
@@ -276,7 +277,7 @@ def _set_slug(obj, slug: str):
     return obj
 
 
-class OrgScopedGateTestCase(TestCase):
+class OrgScopedGateTestCase(AsyncQueryCountMixin, TestCase):
     """Two orgs share a project slug; the user owns both, so the path must decide."""
 
     @classmethod
@@ -481,7 +482,6 @@ class OrgScopedGateTestCase(TestCase):
 
     # Cost
 
-    # Sync: assertNumQueries doesn't see the async connection.
     def test_list_query_count(self):
         baker.make("alerts.ProjectAlert", project=self.project, _quantity=4)
         headers = self.bearer()

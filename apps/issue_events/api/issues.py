@@ -186,7 +186,7 @@ async def get_issue(request: AuthHttpRequest, issue_id: int):
     response=IssueDetailSchema,
     by_alias=True,
 )
-@org_scoped(["event:read", "event:write", "event:admin"], Issue)
+@org_scoped(["event:read", "event:write", "event:admin"], Issue, native=True)
 async def get_organization_issue(
     request: OrgScopedHttpRequest,
     qs: QuerySet[Issue],

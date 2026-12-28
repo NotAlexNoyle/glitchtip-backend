@@ -212,7 +212,7 @@ async def get_settings(request: HttpRequest):
     # only appear on that organization's own login page, never here.
     social_apps: list[SocialApp] = [
         social_app
-        async for social_app in SocialApp.objects.filter(
+        async for social_app in SocialApp.async_objects.filter(
             Q(organizationsocialapp__isnull=True)
             | Q(organizationsocialapp__is_public=True)
         ).order_by("name")
@@ -225,7 +225,7 @@ async def get_settings(request: HttpRequest):
     enable_user_registration = settings.ENABLE_USER_REGISTRATION
     enable_social_apps_user_registration = settings.ENABLE_SOCIAL_APPS_USER_REGISTRATION
     if not (enable_user_registration and enable_social_apps_user_registration):
-        no_users = not await User.objects.aexists()
+        no_users = not await User.async_objects.aexists()
         enable_user_registration = enable_user_registration or no_users
         enable_social_apps_user_registration = (
             enable_social_apps_user_registration or no_users
@@ -248,7 +248,7 @@ async def get_settings(request: HttpRequest):
     if settings.BILLING_ENABLED or settings.I_PAID_FOR_GLITCHTIP:
         i_paid_for_glitchtip = True
     else:
-        support_license = await SupportLicense.objects.filter(pk=1).afirst()
+        support_license = await SupportLicense.async_objects.filter(pk=1).afirst()
         i_paid_for_glitchtip = bool(support_license and support_license.license_key)
 
     return {
@@ -289,7 +289,7 @@ async def get_organization_login_settings(request: HttpRequest, organization_slu
     """
     social_apps: list[SocialApp] = [
         social_app
-        async for social_app in SocialApp.objects.filter(
+        async for social_app in SocialApp.async_objects.filter(
             organizationsocialapp__organization__slug=organization_slug,
             organizationsocialapp__organization__is_deleted=False,
         ).order_by("name")

@@ -3,7 +3,7 @@ import uuid
 from datetime import timedelta
 
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -11,7 +11,12 @@ from model_bakery import baker
 
 from apps.organizations_ext.constants import OrganizationUserRole
 from glitchtip.partition_manager import UUID7Helper
-from glitchtip.test_utils.test_case import APIPermissionTestCase, GlitchTipTestCaseMixin
+from glitchtip.test_utils.test_case import (
+    APIPermissionTestCase,
+    CaptureAllQueries,
+    GlitchTestCase,
+    GlitchTipTestCaseMixin,
+)
 
 
 def get_list_issue_event_url(issue_id: int) -> str:
@@ -45,8 +50,6 @@ class IssueEventAPITestCase(GlitchTipTestCaseMixin, TestCase):
         super().create_logged_in_user()
         self.async_client.force_login(self.user)
 
-    # Kept synchronous: assertNumQueries cannot observe queries issued on the
-    # async DB connection used by the async test client.
     def test_multi_page_list(self):
         now = timezone.now()
         # Pin the bracketing events' ids so list ordering (by -id) is
@@ -92,7 +95,6 @@ class IssueEventAPITestCase(GlitchTipTestCaseMixin, TestCase):
         self.assertEqual(res.json()[-1]["id"], first_event.id.hex)
         self.assertNotContains(res, last_event.id.hex)
 
-    # Kept synchronous: see note on test_multi_page_list.
     def test_project_list_scopes_project_to_org(self):
         """The project join must carry the org id: project slugs repeat across
         orgs, and without it the planner hash-joins every event of the org."""
@@ -106,7 +108,7 @@ class IssueEventAPITestCase(GlitchTipTestCaseMixin, TestCase):
             args=[self.organization.slug, self.project.slug],
         )
 
-        with CaptureQueriesContext(connection) as ctx:
+        with CaptureAllQueries(connection) as ctx:
             res = self.client.get(url)
 
         self.assertContains(res, event.id.hex)
@@ -120,7 +122,6 @@ class IssueEventAPITestCase(GlitchTipTestCaseMixin, TestCase):
         for sql in event_queries:
             self.assertIn(scoped, sql)
 
-    # Kept synchronous: see note on test_multi_page_list.
     def test_single_page_list(self):
         """
         Single page query should not hit DB for count
@@ -485,3 +486,55 @@ class OrganizationScopedIssueEventAPITestCase(GlitchTipTestCaseMixin, TestCase):
             )
         )
         self.assertEqual(res.status_code, 404)
+
+
+class NativeRouteTestCase(GlitchTestCase):
+    """These routes run every query on the event loop.
+
+    One left on Django's own connection keeps it until the request ends, and
+    the next async query waits for a second: requests that fill the pool this
+    way all time out.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.create_user()
+
+    # So that /api/settings/ sends all of its queries.
+    @override_settings(
+        ENABLE_USER_REGISTRATION=False,
+        BILLING_ENABLED=False,
+        I_PAID_FOR_GLITCHTIP=False,
+    )
+    def test_no_query_on_the_sync_connection(self):
+        issue = baker.make("issue_events.Issue", project=self.project)
+        event = baker.make(
+            "issue_events.IssueEvent", issue=issue, organization=self.organization
+        )
+        token = baker.make("api_tokens.APIToken", user=self.user)
+        token.add_permissions(["event:read"])
+        bearer = {"authorization": f"Bearer {token.token}"}
+        org = self.organization.slug
+        events = f"/api/0/issues/{issue.id}/events/"
+        org_issue = f"/api/0/organizations/{org}/issues/{issue.id}/"
+        urls = (
+            org_issue,
+            f"{org_issue}events/latest/",
+            f"{org_issue}events/{event.id}/",
+            f"{org_issue}events/{event.id}/json/",
+            f"{events}latest/",
+            f"{events}{event.id}/",
+            f"/api/0/projects/{org}/{self.project.slug}/events/{event.id}/",
+            "/api/settings/",
+            f"/api/settings/{org}/",
+        )
+        session = self.client_class()
+        session.force_login(self.user)
+        for client, headers in ((session, {}), (self.client, bearer)):
+            for url in urls:
+                with self.subTest(url=url, token=bool(headers)):
+                    # Django's own context, which only sees the sync connection.
+                    with CaptureQueriesContext(connection) as sync:
+                        res = client.get(url, headers=headers)
+                    self.assertEqual(res.status_code, 200)
+                    self.assertEqual(sync.captured_queries, [])
