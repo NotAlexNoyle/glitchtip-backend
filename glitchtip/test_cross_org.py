@@ -833,6 +833,12 @@ class SecretScanner:
             cursor.execute(self.sql)
             return set(cursor.fetchall())
 
+    def position(self) -> str:
+        """Where the write-ahead log ends. Any write to a table moves it."""
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_current_wal_insert_lsn()::text")
+            return cursor.fetchone()[0]
+
     def tokens(self, text: str) -> set[str]:
         """Their ids, UUIDs, counts and strings in ``text``."""
         found = {token.lower() for token in SECRET_TOKEN.findall(text)}
@@ -1070,8 +1076,9 @@ class CrossOrgTestCase(TestCase):
         data = "" if body is None else json.dumps(body)
         return client.generic(method, url, data, content_type="application/json")
 
-    def perform(self, act, t, request):
-        """Send a request: success, response, and the rows of theirs afterwards."""
+    def perform(self, act, t, request, rows):
+        """Send a request: success, response, and ``rows`` of theirs afterwards."""
+        position = self.scanner.position()
         with self.captureOnCommitCallbacks() as callbacks:
             ok, content = act(t, request)
         # After a failed statement there is nothing to read, or to commit.
@@ -1079,7 +1086,10 @@ class CrossOrgTestCase(TestCase):
             return ok, content, None
         for callback in callbacks:
             callback()
-        return ok, content, self.scanner.rows()
+        # Most requests write nothing, and reading every table is slow.
+        if self.scanner.position() != position:
+            rows = self.scanner.rows()
+        return ok, content, rows
 
     def exposed(self, name, act, t, request, repeat=False):
         """Send a request, then undo it: success, response, what it got of theirs."""
@@ -1094,14 +1104,14 @@ class CrossOrgTestCase(TestCase):
             if name in PREPARE:
                 PREPARE[name]()
                 before = self.scanner.rows()
-            ok, content, after = self.perform(act, t, request)
+            ok, content, after = self.perform(act, t, request, before)
             responses = content
             if after is not None:
                 found += self.scanner.changes(before, after, sent)
             elif not content.startswith("500"):
                 found.append("a failed statement hides what it wrote")
             if repeat and after is not None:
-                _, again, last = self.perform(act, t, request)
+                _, again, last = self.perform(act, t, request, after)
                 responses += again
                 if last is not None:
                     found += self.scanner.changes(after, last, sent)
