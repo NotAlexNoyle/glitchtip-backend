@@ -1,12 +1,63 @@
 # pylint: disable=attribute-defined-outside-init,invalid-name
+from contextlib import contextmanager
+from unittest.mock import patch
+
+from django.db import DEFAULT_DB_ALIAS, connections
 from django.test import TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
+from django_async_backend.db.backends.utils import AsyncCursorWrapper
 from model_bakery import baker
 
 from apps.organizations_ext.constants import OrganizationUserRole
 from apps.organizations_ext.models import Organization
 
 
-class GlitchTestCase(TestCase):
+class CaptureAllQueries(CaptureQueriesContext):
+    """``CaptureQueriesContext`` that also sees ``async_connections`` queries.
+
+    Those have a log of their own, which Django's version never reads.
+    """
+
+    _aliases: set[str] = set()
+
+    def __enter__(self):
+        alias, log = self.connection.alias, self.connection.queries_log
+        execute = AsyncCursorWrapper.execute
+
+        async def logged_execute(cursor, sql, params=None):
+            if cursor.db.alias == alias:
+                # The driver's own async query log leaves the SQL empty.
+                text = await cursor.db.ops.compose_sql(sql, params)
+                log.append({"sql": text, "time": "0"})
+            return await execute(cursor, sql, params)
+
+        # An outer capture already logs for this one.
+        self._patch = None
+        if alias not in self._aliases:
+            self._aliases.add(alias)
+            self._patch = patch.object(AsyncCursorWrapper, "execute", logged_execute)
+            self._patch.start()
+        return super().__enter__()
+
+    def __exit__(self, *exc_info):
+        if self._patch:
+            self._patch.stop()
+            self._aliases.discard(self.connection.alias)
+        super().__exit__(*exc_info)
+
+
+class AsyncQueryCountMixin:
+    """Makes ``assertNumQueries`` count ``async_connections`` queries as well."""
+
+    @contextmanager
+    def assertNumQueries(self, num, using=DEFAULT_DB_ALIAS):
+        with CaptureAllQueries(connections[using]) as context:
+            yield
+        queries = "\n".join(query["sql"] for query in context.captured_queries)
+        self.assertEqual(len(context), num, f"Captured queries were:\n{queries}")
+
+
+class GlitchTestCase(AsyncQueryCountMixin, TestCase):
     """
     Usage:
 
@@ -45,7 +96,7 @@ class GlitchTestCase(TestCase):
         cls.project.teams.add(cls.team)
 
 
-class GlitchTipTestCaseMixin:
+class GlitchTipTestCaseMixin(AsyncQueryCountMixin):
     organization: Organization | None = None
 
     def create_project(self):
@@ -93,7 +144,7 @@ class GlitchTipTransactionTestCase(GlitchTipTestCaseMixin, TransactionTestCase):
         self.create_logged_in_user()
 
 
-class APIPermissionTestCase(TestCase):
+class APIPermissionTestCase(AsyncQueryCountMixin, TestCase):
     """Base class for testing views with permissions"""
 
     token: str | None = None

@@ -23,16 +23,14 @@ from ..services import is_uuid7
 from . import router
 
 
-def get_queryset(request: AuthHttpRequest, issue_id: int | None = None):
-    user_id = request.auth.user_id
-    qs = IssueEvent.objects.filter(issue__project__organization__users=user_id)
-    if issue_id:
-        qs = qs.filter(issue_id=issue_id)
-    return qs.select_related("issue")
+def get_queryset(request: AuthHttpRequest, issue_id: int):
+    return IssueEvent.async_objects.filter(
+        issue_id=issue_id, issue__project__organization__users=request.auth.user_id
+    ).select_related("issue")
 
 
 async def get_user_report(event_id: uuid.UUID) -> UserReport | None:
-    return await UserReport.objects.filter(event_id=event_id).afirst()
+    return await UserReport.async_objects.filter(event_id=event_id).afirst()
 
 
 async def _resolve_issue(request: AuthHttpRequest, issue_id: int) -> Issue:
@@ -42,7 +40,7 @@ async def _resolve_issue(request: AuthHttpRequest, issue_id: int) -> Issue:
     prunes the IssueEvent hash sub-partitions without joining back to
     organization.
     """
-    qs = Issue.objects.filter(
+    qs = Issue.async_objects.filter(
         id=issue_id, project__organization__users=request.auth.user_id
     )
     issue = await qs.select_related("project__organization", "index").afirst()
@@ -213,7 +211,14 @@ async def list_issue_event(
     request: AuthHttpRequest, response: HttpResponse, issue_id: int
 ):
     # Order by -id (UUIDv7) for partition pruning; equivalent to -received ordering
-    return get_queryset(request, issue_id=issue_id).order_by("-id")
+    return (
+        IssueEvent.objects.filter(
+            issue_id=issue_id,
+            issue__project__organization__users=request.auth.user_id,
+        )
+        .select_related("issue")
+        .order_by("-id")
+    )
 
 
 @router.get(
@@ -258,7 +263,7 @@ async def get_latest_issue_event(request: AuthHttpRequest, issue_id: int):
     response=IssueEventDetailSchema,
     by_alias=True,
 )
-@org_scoped(["event:read", "event:write", "event:admin"], Issue)
+@org_scoped(["event:read", "event:write", "event:admin"], Issue, native=True)
 async def get_organization_latest_issue_event(
     request: OrgScopedHttpRequest,
     qs: QuerySet[Issue],
@@ -289,7 +294,7 @@ async def get_issue_event(request: AuthHttpRequest, issue_id: int, event_id: uui
     response=IssueEventDetailSchema,
     by_alias=True,
 )
-@org_scoped(["event:read", "event:write", "event:admin"], Issue)
+@org_scoped(["event:read", "event:write", "event:admin"], Issue, native=True)
 async def get_organization_issue_event(
     request: OrgScopedHttpRequest,
     qs: QuerySet[Issue],
@@ -336,7 +341,7 @@ async def list_project_issue_event(
     response=IssueEventDetailSchema,
     by_alias=True,
 )
-@org_scoped(["event:read", "event:write", "event:admin"], IssueEvent)
+@org_scoped(["event:read", "event:write", "event:admin"], IssueEvent, native=True)
 async def get_project_issue_event(
     request: OrgScopedHttpRequest,
     qs: QuerySet[IssueEvent],
@@ -347,7 +352,7 @@ async def get_project_issue_event(
     org_id = request.org_scope.org_id
     # The prev/next subqueries only run for an event the gate already let
     # through, so they need the partition key, not the gate.
-    siblings = IssueEvent.objects.filter(
+    siblings = IssueEvent.async_objects.filter(
         organization_id=org_id, issue__project__slug=project_slug
     )
     qs = (
@@ -388,7 +393,7 @@ async def get_project_issue_event(
 
     # Attach issue for schema resolution
     issue = (
-        await Issue.objects.filter(id=cold_event.issue_id)
+        await Issue.async_objects.filter(id=cold_event.issue_id)
         .select_related("project")
         .afirst()
     )
@@ -405,7 +410,7 @@ async def get_project_issue_event(
     by_alias=True,
     exclude_none=True,
 )
-@org_scoped(["event:read", "event:write", "event:admin"], IssueEvent)
+@org_scoped(["event:read", "event:write", "event:admin"], IssueEvent, native=True)
 async def get_event_json(
     request: OrgScopedHttpRequest,
     qs: QuerySet[IssueEvent],
@@ -426,7 +431,7 @@ async def get_event_json(
     # Fall back to cold storage, which can't carry the gate: it rides on the
     # issue read instead.
     issue = await (
-        request.org_scope.apply(Issue.objects.filter(id=issue_id))
+        request.org_scope.apply(Issue.async_objects.filter(id=issue_id))
         .select_related("project__organization", "index")
         .afirst()
     )

@@ -31,6 +31,10 @@ class InitDatabaseTestCase(TestCase):
                 cursor.execute("SELECT pg_advisory_unlock(%s)", [LOCK_ID])
         return not acquired
 
+    def _unlock(self):
+        with self.other.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock(%s)", [LOCK_ID])
+
     def test_steps_run_under_the_lock_and_release_it(self):
         steps = []
 
@@ -61,6 +65,8 @@ class InitDatabaseTestCase(TestCase):
     def test_refuses_to_run_alongside_another_process(self):
         with self.other.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_lock(%s)", [LOCK_ID])
+        # Closing only returns the session to the pool, still holding the lock.
+        self.addCleanup(self._unlock)
 
         steps = []
         with (

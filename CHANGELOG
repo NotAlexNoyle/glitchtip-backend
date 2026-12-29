@@ -5,6 +5,7 @@
 - Perf: Listing projects is much faster in organizations with thousands of projects and team members.
 - Change: An organization's account owner is now stored as a billing contact flag on the member. Nothing changes in the UI or the API, and existing owners are carried over by a migration. In Django admin it is a checkbox on the member; to change it there, clear it and save before choosing another member.
 - Fix: The member list and transferring ownership no longer fail with a server error for an organization that has no account owner. When the account owner is an invite that hasn't been accepted, quota email and new Stripe customers use an owner's address instead of failing.
+- Perf: The issue detail and event detail pages, and the settings request that every page load makes, take less CPU on the web server.
 - Deps: `six` and django-postgres-partition are no longer installed, and `python-dateutil` is now a declared dependency (#551). python-dateutil 4.0, boto3 1.45.
 - Change: The Django admin no longer has CSV import and export buttons for users, organizations, organization members, projects and teams, and the `manage.py export` command is gone. Importing from another GlitchTip through the API or with `manage.py import` still works, and `manage.py import` now keeps the organization's slug. django-import-export, tablib and diff-match-patch are no longer installed.
 
