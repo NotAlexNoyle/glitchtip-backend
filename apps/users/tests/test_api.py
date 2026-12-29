@@ -343,6 +343,15 @@ class UsersTestCase(GlitchTestCase):
         # Default deletes the row
         self.assertEqual(await UserProjectAlert.objects.acount(), 0)
 
+    def test_alerts_update_project_of_another_organization(self):
+        project = baker.make("projects.Project")
+        url = reverse("api:update_user_notification_alerts", args=["me"])
+        res = self.client.put(
+            url, {str(project.id): 1}, content_type="application/json"
+        )
+        self.assertEqual(res.status_code, 404)
+        self.assertFalse(UserProjectAlert.objects.exists())
+
     def test_alert_notification_recipients_default_false(self):
         User.inspect = True
         self.user.subscribe_by_default = False

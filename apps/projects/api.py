@@ -362,6 +362,7 @@ async def update_user_notification_alerts(
         if alert:
             await alert.adelete()
     else:
+        await aget_object_or_404(Project, id=project_id, organization__users=user_id)
         await UserProjectAlert.objects.aupdate_or_create(
             user_id=user_id, project_id=project_id, defaults={"status": alert_status}
         )
