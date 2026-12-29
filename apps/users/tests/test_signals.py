@@ -20,11 +20,15 @@ class TestAddUserToSocialAppOrganizationTestCase(TestCase):
         cls.organization_2 = baker.make("organizations_ext.Organization")
         cls.organization_3 = baker.make("organizations_ext.Organization")
         cls.user = baker.make("users.user")
+        # One client_id for all: it alone must not decide which org to join.
         social_app_1 = baker.make(SocialApp, provider="google", client_id="org")
-        social_app_2 = baker.make(SocialApp, provider="github", provider_id="gh")
+        social_app_2 = baker.make(
+            SocialApp, provider="github", provider_id="gh", client_id="org"
+        )
         social_app_3 = baker.make(
             SocialApp,
             provider="openid_connect",
+            client_id="org",
             provider_id="my-openid",
             settings={"server_url": "https://example.com"},
         )
@@ -71,6 +75,7 @@ class TestAddUserToSocialAppOrganizationTestCase(TestCase):
         for provider, organization in orgs.items():
             with self.subTest(provider=provider):
                 self.log_in(provider)
+                self.log_in(provider)  # Already a member
                 joined.add(organization)
                 self.assertEqual(
                     set(Organization.objects.filter(users=self.user)), joined

@@ -47,7 +47,8 @@ class SSOLoginWithTOTPTestCase(TestCase):
         return self.organization.users.contains(self.user)
 
     def submit_totp(self):
-        counter = next(totp.yield_hotp_counters_from_time())
+        # The newest accepted code: an older one can expire before it's checked.
+        *_, counter = totp.yield_hotp_counters_from_time()
         code = totp.format_hotp_value(totp.hotp_value(self.secret, counter))
         res = self.client.post(
             "/_allauth/browser/v1/auth/2fa/authenticate",
