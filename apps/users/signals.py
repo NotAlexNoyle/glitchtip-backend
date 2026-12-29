@@ -7,7 +7,7 @@ from django.dispatch import receiver
 from apps.organizations_ext.models import (
     OrganizationUser,
 )
-from apps.users.utils import org_social_apps_for_provider
+from apps.users.utils import org_social_apps_for_login
 
 logger = logging.getLogger(__name__)
 
@@ -23,13 +23,7 @@ async def add_user_to_socialapp_organization(request, user, sociallogin=None, **
     if sociallogin is None:
         return
     social_apps = (
-        org_social_apps_for_provider(sociallogin.account.provider)
-        # Apps without a provider_id share their provider's name, so a login
-        # through a server-wide one looks the same up to here.
-        .filter(client_id=sociallogin.provider.app.client_id)
-        # A soft-deleted org may have no members left; joining would make
-        # this user its owner while it waits for cleanup.
-        .filter(organizationsocialapp__organization__is_deleted=False)
+        org_social_apps_for_login(sociallogin)
         .select_related("organizationsocialapp__organization")
         .prefetch_related(
             Prefetch(

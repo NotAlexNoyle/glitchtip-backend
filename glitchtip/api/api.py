@@ -214,7 +214,10 @@ async def get_settings(request: HttpRequest):
         social_app
         async for social_app in SocialApp.async_objects.filter(
             Q(organizationsocialapp__isnull=True)
-            | Q(organizationsocialapp__is_public=True)
+            | Q(
+                organizationsocialapp__is_public=True,
+                organizationsocialapp__is_approved=True,
+            )
         ).order_by("name")
     ]
     for social_app in social_apps:
@@ -292,6 +295,7 @@ async def get_organization_login_settings(request: HttpRequest, organization_slu
         async for social_app in SocialApp.async_objects.filter(
             organizationsocialapp__organization__slug=organization_slug,
             organizationsocialapp__organization__is_deleted=False,
+            organizationsocialapp__is_approved=True,
         ).order_by("name")
     ]
     for social_app in social_apps:

@@ -12,7 +12,6 @@ from apps.organizations_ext.constants import OrganizationUserRole
 from apps.organizations_ext.models import OrganizationSocialApp
 from apps.organizations_ext.social_app_api import validate_server_url
 from apps.stripe.constants import SubscriptionStatus
-from apps.users.utils import aorg_social_app_exists
 from glitchtip.adapters import CustomSocialAccountAdapter
 
 VALID_PAYLOAD = {
@@ -363,6 +362,7 @@ class LoginSettingsTestCase(TestCase):
         )
         baker.make(
             "organizations_ext.OrganizationSocialApp",
+            is_approved=True,
             organization=cls.organization,
             social_app=cls.private_app,
             is_public=False,
@@ -442,9 +442,11 @@ class OrgSocialAppSignupTestCase(TestCase):
             "socialaccount.socialapp",
             provider="openid_connect",
             provider_id="org-oidc",
+            client_id="org",
         )
         baker.make(
             "organizations_ext.OrganizationSocialApp",
+            is_approved=True,
             organization=baker.make("organizations_ext.Organization"),
             social_app=cls.social_app,
         )
@@ -452,16 +454,24 @@ class OrgSocialAppSignupTestCase(TestCase):
     @override_settings(ENABLE_SOCIAL_APPS_USER_REGISTRATION=False)
     async def test_org_social_app_allows_signup(self):
         adapter = CustomSocialAccountAdapter()
-        sociallogin = SimpleNamespace(account=SimpleNamespace(provider="org-oidc"))
-        self.assertTrue(await adapter.ais_open_for_signup(None, sociallogin))
-
-        sociallogin = SimpleNamespace(account=SimpleNamespace(provider="github"))
-        self.assertFalse(await adapter.ais_open_for_signup(None, sociallogin))
-
-    async def test_org_social_app_exists_matches_provider_id_only(self):
-        # provider_id is set, so the plain provider name must not match
-        self.assertTrue(await aorg_social_app_exists("org-oidc"))
-        self.assertFalse(await aorg_social_app_exists("openid_connect"))
+        cases = [
+            ("org-oidc", "org", True),
+            # provider_id is set, so the plain provider name must not match
+            ("openid_connect", "org", False),
+            # A server-wide app that shares the provider string
+            ("org-oidc", "server-wide", False),
+        ]
+        for provider, client_id, is_open in cases:
+            with self.subTest(provider=provider, client_id=client_id):
+                sociallogin = SimpleNamespace(
+                    account=SimpleNamespace(provider=provider),
+                    provider=SimpleNamespace(
+                        app=SimpleNamespace(pk=None, client_id=client_id)
+                    ),
+                )
+                self.assertIs(
+                    await adapter.ais_open_for_signup(None, sociallogin), is_open
+                )
 
 
 class ValidateServerUrlTestCase(TestCase):
@@ -470,6 +480,15 @@ class ValidateServerUrlTestCase(TestCase):
             validate_server_url("https://idp.example.com/realm/"),
             "https://idp.example.com/realm",
         )
+
+    def test_rejects_lookalike_and_hidden_characters(self):
+        for url in (
+            "https://\u0430ccounts.google.com",  # Cyrillic a
+            "https://accounts.google.com\t.example.com",
+            "https://idp.example.com/\u202egro",
+        ):
+            with self.subTest(url=url), self.assertRaises(HttpError):
+                validate_server_url(url)
 
     def test_accepts_well_known_url(self):
         url = "https://idp.example.com/.well-known/openid-configuration"

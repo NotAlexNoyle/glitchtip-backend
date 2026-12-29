@@ -34,16 +34,19 @@ class TestAddUserToSocialAppOrganizationTestCase(TestCase):
         )
         baker.make(
             "organizations_ext.OrganizationSocialApp",
+            is_approved=True,
             organization=cls.organization_1,
             social_app=social_app_1,
         )
         baker.make(
             "organizations_ext.OrganizationSocialApp",
+            is_approved=True,
             organization=cls.organization_2,
             social_app=social_app_2,
         )
         baker.make(
             "organizations_ext.OrganizationSocialApp",
+            is_approved=True,
             organization=cls.organization_3,
             social_app=social_app_3,
         )

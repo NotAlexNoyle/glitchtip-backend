@@ -307,6 +307,7 @@ def make_tenant(text: str, number: int, names: tuple[str, ...]) -> SimpleNamespa
     )
     baker.make(
         "organizations_ext.OrganizationSocialApp",
+        is_approved=True,
         organization=t.org,
         social_app=t.social_app,
     )

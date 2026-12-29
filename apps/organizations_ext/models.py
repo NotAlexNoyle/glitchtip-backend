@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from allauth.socialaccount.models import SocialApp
+from allauth.socialaccount.models import SocialAccount, SocialApp
 from asgiref.sync import sync_to_async
 from dateutil.relativedelta import relativedelta
 from django.conf import settings
@@ -9,6 +9,8 @@ from django.core.validators import MaxValueValidator, RegexValidator
 from django.db import models, transaction
 from django.db.models import Q, Subquery, Sum
 from django.db.models.functions import Coalesce
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -569,3 +571,43 @@ class OrganizationSocialApp(models.Model):
         "the organization's own login page. Settable here only — the "
         "organization API never writes it.",
     )
+    # db_default because the previous release inserts links without it while it
+    # runs against this schema.
+    is_approved = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Nobody can log in through this provider until a server admin "
+        "approves it. Logging in gives access to the whole account, so approve "
+        "only a provider you trust to say who each user is. An organization "
+        "manager changing the server URL clears this. Clearing it doesn't end "
+        "existing sessions.",
+    )
+
+
+@receiver(post_delete, sender=OrganizationSocialApp)
+def delete_unlinked_social_app(instance: OrganizationSocialApp, **kwargs):
+    """
+    A SocialApp without a link is a server-wide provider, so one that outlived
+    its organization would be offered to everyone. A server admin already chose
+    that for a public one, which people outside the organization may use.
+    """
+    if instance.is_public and instance.is_approved:
+        return
+    app = SocialApp.objects.filter(pk=instance.social_app_id).first()
+    if app is None:
+        return
+    get_app_accounts(app).delete()
+    app.delete()
+
+
+def get_app_accounts(app: SocialApp) -> models.QuerySet[SocialAccount]:
+    """
+    Accounts only this app can log in. They are useless without it, and allauth
+    fails to list a user's accounts when one has no app.
+    """
+    # Accounts of an app without a provider_id hold the provider's name instead,
+    # so they never match here. Nothing stops an admin from reusing an ID.
+    others = SocialApp.objects.filter(provider_id=app.provider_id).exclude(pk=app.pk)
+    if others.exists():
+        return SocialAccount.objects.none()
+    return SocialAccount.objects.filter(provider=app.provider_id)

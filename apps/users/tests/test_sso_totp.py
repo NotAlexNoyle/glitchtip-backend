@@ -11,6 +11,42 @@ from django.test import TestCase
 from model_bakery import baker
 
 
+def log_in_with_sso(client, provider_id, process="login", **claims):
+    """Run the redirect and callback for real; only the provider is faked."""
+    openid_config = {
+        "authorization_endpoint": "https://idp.example.com/authorize",
+        "token_endpoint": "https://idp.example.com/token",
+    }
+    with (
+        mock.patch.object(
+            AsyncOpenIDConnectOAuth2Adapter,
+            "aget_openid_config",
+            return_value=openid_config,
+        ),
+        mock.patch.object(
+            AsyncOpenIDConnectOAuth2Adapter, "_afetch_user_info", return_value=claims
+        ),
+        mock.patch.object(
+            AsyncOAuth2Client,
+            "aget_access_token",
+            return_value={"access_token": "token"},
+        ),
+    ):
+        res = client.post(
+            "/_allauth/browser/v1/auth/provider/redirect",
+            {
+                "provider": provider_id,
+                "callback_url": "http://testserver/",
+                "process": process,
+            },
+        )
+        state = parse_qs(urlsplit(res["Location"]).query)["state"][0]
+        return client.get(
+            f"/accounts/oidc/{provider_id}/login/callback/",
+            {"code": "code", "state": state},
+        )
+
+
 class SSOLoginWithTOTPTestCase(TestCase):
     """The social login must survive allauth's session stash between login steps."""
 
@@ -27,6 +63,7 @@ class SSOLoginWithTOTPTestCase(TestCase):
         )
         baker.make(
             "organizations_ext.OrganizationSocialApp",
+            is_approved=True,
             organization=cls.organization,
             social_app=social_app,
         )
@@ -57,43 +94,8 @@ class SSOLoginWithTOTPTestCase(TestCase):
         )
         self.assertEqual(res.status_code, 200)
 
-    def log_in_with_sso(self):
-        openid_config = {
-            "authorization_endpoint": "https://idp.example.com/authorize",
-            "token_endpoint": "https://idp.example.com/token",
-        }
-        with (
-            mock.patch.object(
-                AsyncOpenIDConnectOAuth2Adapter,
-                "aget_openid_config",
-                return_value=openid_config,
-            ),
-            mock.patch.object(
-                AsyncOpenIDConnectOAuth2Adapter,
-                "_afetch_user_info",
-                return_value={"sub": "user-1"},
-            ),
-            mock.patch.object(
-                AsyncOAuth2Client,
-                "aget_access_token",
-                return_value={"access_token": "token"},
-            ),
-        ):
-            res = self.client.post(
-                "/_allauth/browser/v1/auth/provider/redirect",
-                {
-                    "provider": "acme",
-                    "callback_url": "http://testserver/",
-                    "process": "login",
-                },
-            )
-            state = parse_qs(urlsplit(res["Location"]).query)["state"][0]
-            self.client.get(
-                "/accounts/oidc/acme/login/callback/", {"code": "code", "state": state}
-            )
-
     def test_sso_joins_only_after_totp(self):
-        self.log_in_with_sso()
+        log_in_with_sso(self.client, "acme", sub="user-1")
         self.assertFalse(self.is_member())
         self.submit_totp()
         self.assertTrue(self.is_member())

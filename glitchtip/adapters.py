@@ -4,14 +4,16 @@ from allauth_async.account.adapter import AsyncDefaultAccountAdapter
 from allauth_async.account.internal.flows.login import arecord_authentication
 from allauth_async.socialaccount.adapter import AsyncDefaultSocialAccountAdapter
 from django.conf import settings
+from django.core.exceptions import PermissionDenied
+from django.db.models import Q
 
+from apps.organizations_ext.models import OrganizationSocialApp
 from apps.users.utils import (
     ais_social_apps_user_registration_open,
     ais_user_registration_open,
-    aorg_social_app_exists,
     is_social_apps_user_registration_open,
     is_user_registration_open,
-    org_social_app_exists,
+    org_social_apps_for_login,
 )
 from glitchtip.email import GlitchTipEmail
 
@@ -21,15 +23,61 @@ class CustomSocialAccountAdapter(AsyncDefaultSocialAccountAdapter):
     # identity at the organization's IdP is what grants membership (see
     # apps.users.signals.add_user_to_socialapp_organization), so account
     # creation stays possible even when open social signup is disabled.
+    #
+    # Blocked is checked again here because a signup waiting for an email
+    # address resumes from the session, without going through pre_social_login.
     def is_open_for_signup(self, request, sociallogin):
-        return is_social_apps_user_registration_open() or org_social_app_exists(
-            sociallogin.account.provider
+        return not self._blocked_links(sociallogin).exists() and (
+            is_social_apps_user_registration_open()
+            or org_social_apps_for_login(sociallogin).exists()
         )
 
     async def ais_open_for_signup(self, request, sociallogin):
-        return await ais_social_apps_user_registration_open() or (
-            await aorg_social_app_exists(sociallogin.account.provider)
+        return not await self._blocked_links(sociallogin).aexists() and (
+            await ais_social_apps_user_registration_open()
+            or await org_social_apps_for_login(sociallogin).aexists()
         )
+
+    # Only the sync views described under get_requests_session reach this one.
+    # They accept a token issued to a client the organization's manager chose,
+    # possibly on another site, so refuse organization providers entirely.
+    def pre_social_login(self, request, sociallogin):
+        if OrganizationSocialApp.objects.filter(
+            social_app_id=sociallogin.provider.app.pk
+        ).exists():
+            raise PermissionDenied
+
+    # Runs before every other login, signup and connect. allauth turns the
+    # exception into an error on the login page.
+    async def apre_social_login(self, request, sociallogin):
+        if await self._blocked_links(sociallogin).aexists():
+            raise PermissionDenied
+
+    def _blocked_links(self, sociallogin):
+        return OrganizationSocialApp.objects.filter(
+            Q(is_approved=False) | Q(organization__is_deleted=True, is_public=False),
+            # A resumed signup may carry a different app with the same client_id
+            Q(social_app_id=sociallogin.provider.app.pk)
+            | Q(social_app__provider_id=sociallogin.account.provider),
+        )
+
+    # allauth sends these to anonymous visitors, in its config endpoint and in
+    # every "not authenticated" response. An organization's provider belongs
+    # only on that organization's login page.
+    def list_providers(self, request):
+        hidden = set(self._unlisted_app_ids())
+        return [p for p in super().list_providers(request) if p.app.pk not in hidden]
+
+    async def alist_providers(self, request):
+        hidden = {pk async for pk in self._unlisted_app_ids()}
+        return [
+            p for p in await super().alist_providers(request) if p.app.pk not in hidden
+        ]
+
+    def _unlisted_app_ids(self):
+        return OrganizationSocialApp.objects.exclude(
+            is_public=True, is_approved=True
+        ).values_list("social_app_id", flat=True)
 
     def open_http_session(self):
         # The project-wide session config (User-Agent, PROXY_ENV proxy trust)

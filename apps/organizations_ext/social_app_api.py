@@ -9,6 +9,7 @@ OrganizationSocialApp, which both auto-joins users who authenticate with it
 login page in favor of the organization's own login page.
 """
 
+import re
 import secrets
 from ipaddress import ip_address
 from urllib.parse import urlsplit
@@ -52,6 +53,10 @@ DELETE /api/0/organizations/{organization_slug}/social-apps/{social_app_id}/
 """
 
 
+def strip_server_url(url: str) -> str:
+    return url.strip().rstrip("/")
+
+
 def validate_server_url(url: str) -> str:
     """
     Sanity-check an org-supplied OIDC issuer / discovery URL.
@@ -62,9 +67,11 @@ def validate_server_url(url: str) -> str:
     non-public destinations (SOCIAL_AUTH_BLOCK_PRIVATE_IPS, on by default
     whenever non-admin org managers can exist).
     """
-    url = url.strip()
-    while url.endswith("/"):
-        url = url[:-1]
+    url = strip_server_url(url)
+    # A lookalike letter would pass for a trusted issuer when an admin approves
+    # it. International domains work in their xn-- form.
+    if not re.fullmatch(r"[!-~]+", url):
+        raise HttpError(400, "Server URL must contain only plain ASCII characters")
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
         raise HttpError(400, "Server URL must be an https:// URL")
@@ -120,9 +127,9 @@ def create_linked_social_app(
     actually enclose these writes. Nothing awaits inside, so the transaction
     opens and closes within this one thread-sensitive call.
 
-    is_public is deliberately not settable here: listing a sign-in option on the
-    instance-wide login page is a server-level decision, so it stays an
-    instance-admin action in Django admin.
+    is_public and is_approved are deliberately not settable here: listing a
+    sign-in option on the instance-wide login page, and trusting a provider to
+    say who someone is, are server-level decisions made in Django admin.
     """
     with transaction.atomic():
         social_app = SocialApp.objects.create(
@@ -137,6 +144,40 @@ def create_linked_social_app(
             organization=organization, social_app=social_app
         )
     return social_app
+
+
+@sync_to_async
+def save_linked_social_app(social_app_id: int, payload) -> None:
+    """Apply an update, withdrawing the approval if the issuer changes."""
+    with transaction.atomic():
+        # Django admin takes the same lock to approve, so an approval can't
+        # land on an issuer that is being replaced.
+        link = OrganizationSocialApp.objects.select_for_update().get(
+            social_app_id=social_app_id
+        )
+        social_app = SocialApp.objects.get(pk=social_app_id)
+        app_settings = social_app.settings or {}
+        social_app.name = payload.name
+        social_app.client_id = payload.client_id
+        if app_settings.get("brand") in PRECONFIGURED_SERVER_URLS:
+            pass  # The issuer of a preconfigured brand is fixed
+        elif not payload.server_url:
+            raise HttpError(400, "Server URL is required")
+        elif strip_server_url(payload.server_url) != strip_server_url(
+            app_settings.get("server_url") or ""
+        ):
+            server_url = validate_server_url(payload.server_url)
+            # The token exchange sends the secret to whatever host is set here.
+            if not payload.client_secret:
+                raise HttpError(
+                    400, "Enter the client secret again to change the server URL"
+                )
+            social_app.settings = {**app_settings, "server_url": server_url}
+            link.is_approved = False
+            link.save(update_fields=["is_approved"])
+        if payload.client_secret:
+            social_app.secret = payload.client_secret
+        social_app.save(update_fields=["name", "client_id", "secret", "settings"])
 
 
 @router.get(
@@ -218,21 +259,8 @@ async def update_organization_social_app(
     )
     if social_app.provider != "openid_connect":
         raise HttpError(400, "Only OpenID Connect apps can be edited with this API")
-    social_app.name = payload.name
-    social_app.client_id = payload.client_id
-    if (social_app.settings or {}).get("brand") in PRECONFIGURED_SERVER_URLS:
-        pass  # The issuer of a preconfigured brand is fixed
-    elif payload.server_url:
-        social_app.settings = {
-            **(social_app.settings or {}),
-            "server_url": validate_server_url(payload.server_url),
-        }
-    else:
-        raise HttpError(400, "Server URL is required")
-    if payload.client_secret:
-        social_app.secret = payload.client_secret
-    await social_app.asave(update_fields=["name", "client_id", "secret", "settings"])
-    return social_app
+    await save_linked_social_app(social_app.pk, payload)
+    return await get_social_apps_queryset(organization).aget(pk=social_app.pk)
 
 
 @router.delete(
@@ -250,7 +278,7 @@ async def delete_organization_social_app(
     social_app = await aget_object_or_404(
         get_social_apps_queryset(organization), id=social_app_id
     )
-    # Cascades to OrganizationSocialApp. Existing user accounts and their
-    # SocialAccount links remain; only this sign-in route goes away.
+    # Cascades to OrganizationSocialApp, whose post_delete also removes the
+    # SocialAccount links. The users themselves remain.
     await social_app.adelete()
     return Status(204, None)

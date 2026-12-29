@@ -171,6 +171,8 @@ class OrganizationSocialAppSchema(CamelSchema, ModelSchema):
     """Redirect URI to register with the identity provider."""
     login_url: str
     """The organization's login page, which lists this sign-in option."""
+    is_approved: bool
+    """Whether a server admin has approved it. Nobody can log in until then."""
 
     class Meta:
         model = SocialApp
@@ -183,6 +185,10 @@ class OrganizationSocialAppSchema(CamelSchema, ModelSchema):
     @staticmethod
     def resolve_brand(obj):
         return (obj.settings or {}).get("brand") or obj.provider
+
+    @staticmethod
+    def resolve_is_approved(obj):
+        return obj.organizationsocialapp.is_approved
 
     @staticmethod
     def resolve_callback_url(obj):
