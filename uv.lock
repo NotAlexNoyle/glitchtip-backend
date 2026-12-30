@@ -13,6 +13,7 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P1D"
 
 [options.exclude-newer-package]
+django-allauth-async = false
 django-async-backend = false
 django-vcache = false
 django-vpg = false
@@ -1043,16 +1044,16 @@ wheels = [
 
 [[package]]
 name = "django-allauth-async"
-version = "65.23.0.1"
+version = "65.23.4.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
     { name = "asgiref" },
     { name = "django" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/02/7f/1682dce52157ad82ecef31108dd0fcbf76ba6add1be57609b040f8c52f2e/django_allauth_async-65.23.0.1.tar.gz", hash = "sha256:1106146ff13a83b5fac53132d69e50b4d134041ef15379122c685859c255d8bc", size = 2502967, upload-time = "2026-12-02T18:04:14.869Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7a/21/4475d162642c6eb5c5c99c15e9d5f24b756b493fc929aee082593f3499a9/django_allauth_async-65.23.4.1.tar.gz", hash = "sha256:d3c90bd9de26648e343e5bc757a0595cb70c026aa0fcd72c1bbd39e12d72f21b", size = 2530959, upload-time = "2026-12-30T14:50:42.251Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4a/a6/f482886053233ec74cf8f4b5ffb5e482fac853a27c7812054c4e968cf317/django_allauth_async-65.23.0.1-py3-none-any.whl", hash = "sha256:744a0d979e78729e97faa85e77296a94e80405a343758dd8ee07f8f17c24949b", size = 2352297, upload-time = "2026-12-02T18:04:13.507Z" },
+    { url = "https://files.pythonhosted.org/packages/1b/48/5b2941f10c1c6eb94901c486f7be0e5d4541114a3645148c5bdee2baa52c/django_allauth_async-65.23.4.1-py3-none-any.whl", hash = "sha256:3d6fb0269d0e47dd5a3087e29b9bf1941b952c793797f109e988d431b9101e1e", size = 2368520, upload-time = "2026-12-30T14:50:40.88Z" },
 ]
 
 [package.optional-dependencies]
@@ -1543,7 +1544,7 @@ requires-dist = [
     { name = "azure-identity", specifier = "~=1.27" },
     { name = "boto3", specifier = "~=1.34" },
     { name = "django", specifier = ">=6.1,<6.2" },
-    { name = "django-allauth-async", extras = ["mfa", "socialaccount"], specifier = "==65.23.0.1" },
+    { name = "django-allauth-async", extras = ["mfa", "socialaccount"], specifier = "==65.23.4.1" },
     { name = "django-anymail", specifier = "~=15.0" },
     { name = "django-async-backend", specifier = ">=6.1,<6.2" },
     { name = "django-cors-headers", specifier = "~=4.0" },
