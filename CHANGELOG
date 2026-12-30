@@ -1,5 +1,7 @@
 # 7.0.4 (Unreleased)
 
+- Security: Update django-allauth-async to 65.23.4.1 (upstream django-allauth 65.23.4). Changing the request's `Host` header no longer bypasses the per-account limit on failed logins, a successful password reset or two-factor check no longer clears the failed-login limit for that IP address, and changing or resetting a password cancels that user's logins in progress.
+- Fix: Social login with an OpenID Connect provider that is unreachable or misconfigured no longer fails with a server error.
 - Fix: Only a comment's author, a manager or an owner can edit or delete it through `/api/0/issues/{id}/comments/{id}/`. 7.0.0 added this rule to the organization routes but missed this one (#549). A comment that doesn't exist now answers 404 instead of 400. Reported by DQuang through VulnCheck.
 - Fix: The team list and detail API routes report `isMember` correctly for each team's projects, and joining or leaving a team returns the updated `isMember` and `memberCount`.
 - Fix: Someone removed from an organization no longer rejoins it by logging in another way, such as with a password, when their account is linked to that organization's SSO provider. Only a login through that provider adds a user to the organization; one through a server-wide app of the same type doesn't count. If you use organization SSO, check your member list: upgrading doesn't remove anyone who already rejoined. Someone who can still log in through the provider can also rejoin, so remove their access there too. Reported through VulnCheck.
