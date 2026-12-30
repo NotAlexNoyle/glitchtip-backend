@@ -1,4 +1,16 @@
+from django.conf import settings
 from django.db import migrations, models
+
+
+def approve_existing(apps, schema_editor):
+    """
+    Providers already in use keep working. Not with billing enabled, where
+    organizations don't know each other and nobody has checked their providers.
+    """
+    if not settings.BILLING_ENABLED:
+        apps.get_model("organizations_ext", "OrganizationSocialApp").objects.update(
+            is_approved=True
+        )
 
 
 class Migration(migrations.Migration):
@@ -20,9 +32,5 @@ class Migration(migrations.Migration):
                 "Clearing it doesn't end existing sessions.",
             ),
         ),
-        # Providers already in use keep working.
-        migrations.RunSQL(
-            sql="UPDATE organizations_ext_organizationsocialapp SET is_approved = true;",
-            reverse_sql=migrations.RunSQL.noop,
-        ),
+        migrations.RunPython(approve_existing, migrations.RunPython.noop),
     ]

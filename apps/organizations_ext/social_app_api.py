@@ -21,6 +21,7 @@ from django.db.models import QuerySet
 from django.shortcuts import aget_object_or_404
 from ninja import Router, Status
 from ninja.errors import HttpError
+from yarl import URL
 
 from glitchtip.api.permissions import OrgScopedHttpRequest, org_scoped
 from glitchtip.url_validation import is_ip_blocked
@@ -53,8 +54,25 @@ DELETE /api/0/organizations/{organization_slug}/social-apps/{social_app_id}/
 """
 
 
-def strip_server_url(url: str) -> str:
-    return url.strip().rstrip("/")
+WELL_KNOWN_PATH = "/.well-known/openid-configuration"
+
+
+def normalize_server_url(url: str) -> str:
+    """
+    The URL as it will be requested: yarl, which aiohttp uses, resolves dots and
+    escaped letters in the path. Raises ValueError for one it can't parse.
+    """
+    return str(URL(url.strip().rstrip("/"))).rstrip("/")
+
+
+def is_same_issuer(url: str, other: str) -> bool:
+    try:
+        issuers = {
+            normalize_server_url(u).removesuffix(WELL_KNOWN_PATH) for u in (url, other)
+        }
+    except ValueError:
+        return url == other
+    return len(issuers) == 1
 
 
 def validate_server_url(url: str) -> str:
@@ -67,16 +85,26 @@ def validate_server_url(url: str) -> str:
     non-public destinations (SOCIAL_AUTH_BLOCK_PRIVATE_IPS, on by default
     whenever non-admin org managers can exist).
     """
-    url = strip_server_url(url)
+    url = url.strip()
     # A lookalike letter would pass for a trusted issuer when an admin approves
     # it. International domains work in their xn-- form.
     if not re.fullmatch(r"[!-~]+", url):
         raise HttpError(400, "Server URL must contain only plain ASCII characters")
-    parts = urlsplit(url)
+    try:
+        url = normalize_server_url(url)
+        parts = urlsplit(url)
+    except ValueError:
+        raise HttpError(400, "Server URL is not valid")
     if parts.scheme != "https" or not parts.hostname:
         raise HttpError(400, "Server URL must be an https:// URL")
     if "@" in parts.netloc:
         raise HttpError(400, "Server URL must not contain credentials")
+    # allauth appends the well-known path unless the URL has one, so either of
+    # these could make it fetch something other than what it looks like.
+    if "?" in url or "#" in url:
+        raise HttpError(400, "Server URL must not contain a query or fragment")
+    if "/.well-known/" in url and not url.endswith(WELL_KNOWN_PATH):
+        raise HttpError(400, f"Server URL must end with {WELL_KNOWN_PATH}")
     hostname = parts.hostname
     try:
         ip = ip_address(hostname)
@@ -163,8 +191,8 @@ def save_linked_social_app(social_app_id: int, payload) -> None:
             pass  # The issuer of a preconfigured brand is fixed
         elif not payload.server_url:
             raise HttpError(400, "Server URL is required")
-        elif strip_server_url(payload.server_url) != strip_server_url(
-            app_settings.get("server_url") or ""
+        elif not is_same_issuer(
+            payload.server_url, app_settings.get("server_url") or ""
         ):
             server_url = validate_server_url(payload.server_url)
             # The token exchange sends the secret to whatever host is set here.
@@ -278,7 +306,6 @@ async def delete_organization_social_app(
     social_app = await aget_object_or_404(
         get_social_apps_queryset(organization), id=social_app_id
     )
-    # Cascades to OrganizationSocialApp, whose post_delete also removes the
-    # SocialAccount links. The users themselves remain.
+    # Cascades to OrganizationSocialApp. The users themselves remain.
     await social_app.adelete()
     return Status(204, None)

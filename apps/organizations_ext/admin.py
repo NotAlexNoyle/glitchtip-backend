@@ -16,6 +16,7 @@ from .models import (
     OrganizationSocialApp,
     OrganizationUser,
     get_app_accounts,
+    get_app_fingerprint,
     get_current_period_dates,
     get_event_counts,
 )
@@ -53,6 +54,20 @@ class OrganizationSubscriptionInline(admin.StackedInline):
     readonly_fields = [field.name for field in StripeSubscription._meta.fields]
 
 
+def list_deleted_social_apps(request, links, to_delete, perms_needed):
+    """Add the apps that go with their links to a delete confirmation page."""
+    for link in links:
+        if link.keeps_app_when_deleted():
+            continue
+        if not request.user.has_perm("socialaccount.delete_socialapp"):
+            perms_needed.add("social application")
+        count = get_app_accounts(link.social_app).count()
+        to_delete.append(
+            f"Social application: {link.social_app} and the {count} "
+            "user connections to it"
+        )
+
+
 class OrganizationAdmin(admin.ModelAdmin):
     prepopulated_fields = {"slug": ("name",)}
     search_fields = ["name"]
@@ -86,6 +101,12 @@ class OrganizationAdmin(admin.ModelAdmin):
         if settings.BILLING_ENABLED:
             inlines.append(OrganizationSubscriptionInline)
         return inlines
+
+    def get_deleted_objects(self, objs, request):
+        deleted = super().get_deleted_objects(objs, request)
+        links = OrganizationSocialApp.objects.filter(organization__in=objs)
+        list_deleted_social_apps(request, links, deleted[0], deleted[2])
+        return deleted
 
     def _get_event_counts(self, obj):
         """Cached per-request event counts for the detail page."""
@@ -152,6 +173,9 @@ class OrganizationUserAdmin(admin.ModelAdmin):
 class SecretSocialAppForm(SocialAppForm):
     """Never shows the stored secret, which may belong to a customer."""
 
+    # Set for each request by SecretSocialAppAdmin.get_form
+    user = None
+
     secret = forms.CharField(
         max_length=SocialApp._meta.get_field("secret").max_length,
         required=False,
@@ -159,6 +183,9 @@ class SecretSocialAppForm(SocialAppForm):
             attrs={"size": "100", "autocomplete": "new-password"}
         ),
     )
+    # So that saving a page opened earlier can't bring back an issuer that was
+    # replaced since, under the approval of the new one.
+    shown = forms.CharField(required=False, widget=forms.HiddenInput)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -166,25 +193,77 @@ class SecretSocialAppForm(SocialAppForm):
         self.initial["secret"] = ""
         if self.instance.pk:
             self.fields["secret"].help_text = "Leave blank to keep the current secret."
+            self.fields["shown"].initial = get_app_fingerprint(self.instance)
 
-    def clean_secret(self):
-        return self.cleaned_data["secret"] or self.instance.secret
+    def clean(self):
+        cleaned_data = super().clean()
+        if not self.instance.pk:
+            return cleaned_data
+        # The organization API and approving take the same lock.
+        list(
+            OrganizationSocialApp.objects.select_for_update().filter(
+                social_app=self.instance
+            )
+        )
+        current = SocialApp.objects.get(pk=self.instance.pk)
+        if cleaned_data.get("shown") != get_app_fingerprint(current):
+            raise ValidationError(
+                "This application changed while the page was open. Reload it."
+            )
+        if not self.user.is_superuser:
+            # These decide where the stored secret is sent and whose word is
+            # taken for who a user is, superusers included.
+            for name in ("provider", "provider_id", "client_id", "settings"):
+                if name in cleaned_data and cleaned_data[name] != getattr(
+                    current, name
+                ):
+                    self.add_error(name, "Only a superuser can change this.")
+        if not cleaned_data.get("secret"):
+            cleaned_data["secret"] = current.secret
+        return cleaned_data
+
+    def clean_settings(self):
+        app_settings = self.cleaned_data["settings"]
+        if app_settings is None:  # Left blank
+            return {}
+        if not isinstance(app_settings, dict) or not isinstance(
+            app_settings.get("server_url", ""), str
+        ):
+            raise ValidationError("Enter an object. A server_url must be text.")
+        return app_settings
 
 
 class SecretSocialAppAdmin(SocialAppAdmin):
     form = SecretSocialAppForm
 
+    def has_add_permission(self, request):
+        # A new app can reuse the provider ID of an existing one, and with it the
+        # accounts, which only superusers may change the issuer of.
+        return request.user.is_superuser and super().has_add_permission(request)
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        form = super().get_form(request, obj, change, **kwargs)
+        form.user = request.user  # A new class for every request
+        return form
+
     def get_fields(self, request, obj=None):
         fields = super().get_fields(request, obj)
         if obj and not self.has_change_permission(request, obj):
             # A read-only page shows the stored value instead of the form field.
-            return [field for field in fields if field != "secret"]
+            return [field for field in fields if field not in ("secret", "shown")]
         return fields
+
+    def lookup_allowed(self, lookup, value, request):
+        # ?secret__startswith= would reveal it one letter at a time.
+        if lookup.partition("__")[0] in ("secret", "key", "settings"):
+            return False
+        return super().lookup_allowed(lookup, value, request)
 
 
 def get_issuer(app: SocialApp) -> str:
     """The issuer in ASCII, so that a lookalike letter stands out."""
-    issuer = str((app.settings or {}).get("server_url") or "")
+    app_settings = app.settings if isinstance(app.settings, dict) else {}
+    issuer = str(app_settings.get("server_url") or "")
     return issuer.strip().encode("ascii", "backslashreplace").decode()
 
 
@@ -192,6 +271,8 @@ class OrganizationSocialAppForm(forms.ModelForm):
     # The issuer the admin was shown, so that swapping it while the page is
     # open doesn't get the new one approved.
     shown_issuer = forms.CharField(required=False, widget=forms.HiddenInput)
+    # Set for each request by OrganizationSocialAppAdmin.get_form
+    user = None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -210,6 +291,10 @@ class OrganizationSocialAppForm(forms.ModelForm):
                 raise ValidationError(
                     "The issuer changed while this page was open. Reload and check it."
                 )
+            # Its word then counts for who a user is, superusers included. Adding
+            # a link approves nothing new: without one the app is server-wide.
+            if not link.is_approved and not self.user.is_superuser:
+                self.add_error("is_approved", "Only a superuser can approve this.")
         return cleaned_data
 
 
@@ -234,10 +319,16 @@ class OrganizationSocialAppAdmin(admin.ModelAdmin):
     list_filter = ("is_approved", "is_public")
     search_fields = ("organization__name", "social_app__name")
 
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        form = super().get_form(request, obj, change, **kwargs)
+        form.user = request.user  # A new class for every request
+        return form
+
     def get_readonly_fields(self, request, obj=None):
         # Pointing a link at another app would approve one whose issuer wasn't
         # shown, and leave the old one without a link: server-wide.
-        return ["issuer", "client_id", *(["social_app"] if obj else [])]
+        fixed = ["organization", "social_app"] if obj else []
+        return ["issuer", "client_id", *fixed]
 
     @admin.display(description="Issuer")
     def issuer(self, obj):
@@ -258,15 +349,9 @@ class OrganizationSocialAppAdmin(admin.ModelAdmin):
         obj.save(update_fields=fields if change else None)
 
     def get_deleted_objects(self, objs, request):
-        to_delete, *rest = super().get_deleted_objects(objs, request)
-        for link in objs:
-            if not (link.is_public and link.is_approved):
-                count = get_app_accounts(link.social_app).count()
-                to_delete.append(
-                    f"Social application: {link.social_app} and the {count} "
-                    "user connections to it"
-                )
-        return to_delete, *rest
+        deleted = super().get_deleted_objects(objs, request)
+        list_deleted_social_apps(request, objs, deleted[0], deleted[2])
+        return deleted
 
 
 admin.site.register(Organization, OrganizationAdmin)

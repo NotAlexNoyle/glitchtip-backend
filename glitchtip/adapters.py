@@ -1,5 +1,8 @@
+import logging
+
 from allauth.account.internal.flows.login import record_authentication
 from allauth.socialaccount import app_settings as socialaccount_app_settings
+from allauth.socialaccount.models import SocialApp
 from allauth_async.account.adapter import AsyncDefaultAccountAdapter
 from allauth_async.account.internal.flows.login import arecord_authentication
 from allauth_async.socialaccount.adapter import AsyncDefaultSocialAccountAdapter
@@ -7,7 +10,7 @@ from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 
-from apps.organizations_ext.models import OrganizationSocialApp
+from apps.organizations_ext.models import OrganizationSocialApp, get_app_fingerprint
 from apps.users.utils import (
     ais_social_apps_user_registration_open,
     ais_user_registration_open,
@@ -17,6 +20,8 @@ from apps.users.utils import (
 )
 from glitchtip.email import GlitchTipEmail
 
+logger = logging.getLogger(__name__)
+
 
 class CustomSocialAccountAdapter(AsyncDefaultSocialAccountAdapter):
     # An organization-linked social app is an implicit invitation: proving
@@ -24,16 +29,17 @@ class CustomSocialAccountAdapter(AsyncDefaultSocialAccountAdapter):
     # apps.users.signals.add_user_to_socialapp_organization), so account
     # creation stays possible even when open social signup is disabled.
     #
-    # Blocked is checked again here because a signup waiting for an email
-    # address resumes from the session, without going through pre_social_login.
+    # The check in apre_social_login is repeated here because a signup waiting
+    # for an email address resumes from the session, without going through it.
     def is_open_for_signup(self, request, sociallogin):
-        return not self._blocked_links(sociallogin).exists() and (
-            is_social_apps_user_registration_open()
-            or org_social_apps_for_login(sociallogin).exists()
+        # Sync logins refuse organization providers, see pre_social_login.
+        return (
+            not self._is_org_provider(sociallogin)
+            and is_social_apps_user_registration_open()
         )
 
     async def ais_open_for_signup(self, request, sociallogin):
-        return not await self._blocked_links(sociallogin).aexists() and (
+        return not await self._is_blocked(sociallogin) and (
             await ais_social_apps_user_registration_open()
             or await org_social_apps_for_login(sociallogin).aexists()
         )
@@ -42,24 +48,77 @@ class CustomSocialAccountAdapter(AsyncDefaultSocialAccountAdapter):
     # They accept a token issued to a client the organization's manager chose,
     # possibly on another site, so refuse organization providers entirely.
     def pre_social_login(self, request, sociallogin):
-        if OrganizationSocialApp.objects.filter(
-            social_app_id=sociallogin.provider.app.pk
-        ).exists():
+        if self._is_org_provider(sociallogin):
             raise PermissionDenied
+
+    def _is_org_provider(self, sociallogin):
+        # An app that is gone counts: it was deleted during this login, and its
+        # link with it. Apps without a pk come from settings.
+        pk = sociallogin.provider.app.pk
+        return (
+            pk is not None
+            and not SocialApp.objects.filter(
+                pk=pk, organizationsocialapp__isnull=True
+            ).exists()
+        )
 
     # Runs before every other login, signup and connect. allauth turns the
     # exception into an error on the login page.
     async def apre_social_login(self, request, sociallogin):
-        if await self._blocked_links(sociallogin).aexists():
+        if await self._is_blocked(sociallogin):
             raise PermissionDenied
 
-    def _blocked_links(self, sociallogin):
-        return OrganizationSocialApp.objects.filter(
-            Q(is_approved=False) | Q(organization__is_deleted=True, is_public=False),
-            # A resumed signup may carry a different app with the same client_id
-            Q(social_app_id=sociallogin.provider.app.pk)
-            | Q(social_app__provider_id=sociallogin.account.provider),
+    async def aget_app(self, request, provider, client_id=None):
+        # allauth loads the app several times during a callback, between slow
+        # requests to the issuer. One copy keeps the secret, the issuer it is
+        # sent to and what _is_blocked checks from belonging to different ones.
+        if request is None:
+            return await super().aget_app(request, provider, client_id)
+        loaded = request.__dict__.setdefault("_social_apps", {})
+        key = (provider, client_id)
+        if key not in loaded:
+            loaded[key] = await super().aget_app(request, provider, client_id)
+        return loaded[key]
+
+    async def _is_blocked(self, sociallogin):
+        app = sociallogin.provider.app
+        # Kept with a login that waits in the session, for an email address or a
+        # second factor. It then resumes with the app as it is by that time.
+        fingerprint = get_app_fingerprint(app)
+        is_replaced = sociallogin.state.setdefault("app", fingerprint) != fingerprint
+        unusable = Q(is_approved=False)
+        if settings.BILLING_ENABLED:
+            unusable |= Q(organization__is_deleted=True)
+        blocked = (
+            is_replaced
+            or await OrganizationSocialApp.objects.filter(
+                unusable,
+                Q(social_app_id=app.pk)
+                # A resumed signup may carry a different app with the same client_id
+                | Q(
+                    social_app__provider_id=sociallogin.account.provider,
+                    social_app__client_id=app.client_id,
+                ),
+            ).aexists()
         )
+        # The approval must be for the issuer that vouched for this user, not one
+        # that replaced it since. Deleting an app also deletes the link that would
+        # block it. One query, so that neither can happen halfway.
+        if not blocked and app.pk is not None:
+            blocked = not await SocialApp.objects.filter(
+                Q(organizationsocialapp__isnull=True)
+                | Q(organizationsocialapp__is_approved=True),
+                pk=app.pk,
+                client_id=app.client_id,
+                settings=app.settings,
+            ).aexists()
+        if blocked:
+            # The login page only shows a general error.
+            logger.warning(
+                "Social login through %s refused: not approved, or changed since",
+                sociallogin.account.provider,
+            )
+        return blocked
 
     # allauth sends these to anonymous visitors, in its config endpoint and in
     # every "not authenticated" response. An organization's provider belongs

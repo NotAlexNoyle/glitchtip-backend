@@ -7,12 +7,23 @@ from allauth_async.socialaccount.providers.oauth2.client import AsyncOAuth2Clien
 from allauth_async.socialaccount.providers.openid_connect import (
     AsyncOpenIDConnectOAuth2Adapter,
 )
+from asgiref.sync import sync_to_async
 from django.test import TestCase
 from model_bakery import baker
 
 
-def log_in_with_sso(client, provider_id, process="login", **claims):
-    """Run the redirect and callback for real; only the provider is faked."""
+def log_in_with_sso(
+    client, provider_id, process="login", meanwhile=lambda: None, **claims
+):
+    """
+    Run the redirect and callback for real; only the provider is faked.
+    `meanwhile` runs while the provider is asked about the user.
+    """
+
+    async def fetch_user_info(*args):
+        await sync_to_async(meanwhile)()
+        return claims
+
     openid_config = {
         "authorization_endpoint": "https://idp.example.com/authorize",
         "token_endpoint": "https://idp.example.com/token",
@@ -24,7 +35,7 @@ def log_in_with_sso(client, provider_id, process="login", **claims):
             return_value=openid_config,
         ),
         mock.patch.object(
-            AsyncOpenIDConnectOAuth2Adapter, "_afetch_user_info", return_value=claims
+            AsyncOpenIDConnectOAuth2Adapter, "_afetch_user_info", fetch_user_info
         ),
         mock.patch.object(
             AsyncOAuth2Client,

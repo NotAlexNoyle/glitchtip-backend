@@ -465,9 +465,8 @@ class OrgSocialAppSignupTestCase(TestCase):
             with self.subTest(provider=provider, client_id=client_id):
                 sociallogin = SimpleNamespace(
                     account=SimpleNamespace(provider=provider),
-                    provider=SimpleNamespace(
-                        app=SimpleNamespace(pk=None, client_id=client_id)
-                    ),
+                    state={},
+                    provider=SimpleNamespace(app=SocialApp(client_id=client_id)),
                 )
                 self.assertIs(
                     await adapter.ais_open_for_signup(None, sociallogin), is_open
@@ -501,6 +500,26 @@ class ValidateServerUrlTestCase(TestCase):
     def test_rejects_link_local(self):
         with self.assertRaises(HttpError):
             validate_server_url("https://169.254.169.254/latest")
+
+    def test_url_is_stored_as_it_will_be_requested(self):
+        for path in ("x/../common", "%63ommon", "x/%2e%2e/common"):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    validate_server_url(f"https://IDP.example.com/{path}/"),
+                    "https://idp.example.com/common",
+                )
+
+    def test_misleading_or_broken_urls_rejected(self):
+        for url in (
+            "https://good.example.com/x?to=https://evil.example.com",
+            "https://good.example.com#x",
+            "https://good.example.com/.well-known/other",
+            "https://good.example.com\\.evil.example.com",
+            "https://good.example.com:bad",
+            "https://[abc",
+        ):
+            with self.subTest(url=url), self.assertRaises(HttpError):
+                validate_server_url(url)
 
 
 class SocialAuthSSRFTestCase(TestCase):

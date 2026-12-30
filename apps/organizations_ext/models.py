@@ -1,6 +1,9 @@
+import hashlib
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from allauth.socialaccount.adapter import get_adapter as get_social_adapter
 from allauth.socialaccount.models import SocialAccount, SocialApp
 from asgiref.sync import sync_to_async
 from dateutil.relativedelta import relativedelta
@@ -9,7 +12,7 @@ from django.core.validators import MaxValueValidator, RegexValidator
 from django.db import models, transaction
 from django.db.models import Q, Subquery, Sum
 from django.db.models.functions import Coalesce
-from django.db.models.signals import post_delete
+from django.db.models.signals import post_delete, pre_delete
 from django.dispatch import receiver
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -583,15 +586,32 @@ class OrganizationSocialApp(models.Model):
         "existing sessions.",
     )
 
+    def keeps_app_when_deleted(self) -> bool:
+        """
+        Whether the app stays, as a server-wide login option. A self-hosted
+        server's other organizations may rely on it, and its admin approved it.
+        """
+        return self.is_approved and not settings.BILLING_ENABLED
+
+
+@receiver(pre_delete, sender=OrganizationSocialApp)
+def decide_if_app_is_kept(instance: OrganizationSocialApp, **kwargs):
+    # As it is now, not when it was loaded: a change of issuer meanwhile would
+    # leave one that nobody approved as a server-wide login option. A link that
+    # is already gone was decided on by whoever deleted it.
+    link = (
+        OrganizationSocialApp.objects.select_for_update().filter(pk=instance.pk).first()
+    )
+    instance._keeps_app = link is None or link.keeps_app_when_deleted()
+
 
 @receiver(post_delete, sender=OrganizationSocialApp)
 def delete_unlinked_social_app(instance: OrganizationSocialApp, **kwargs):
     """
     A SocialApp without a link is a server-wide provider, so one that outlived
-    its organization would be offered to everyone. A server admin already chose
-    that for a public one, which people outside the organization may use.
+    its organization would be offered to everyone.
     """
-    if instance.is_public and instance.is_approved:
+    if instance._keeps_app:
         return
     app = SocialApp.objects.filter(pk=instance.social_app_id).first()
     if app is None:
@@ -605,9 +625,18 @@ def get_app_accounts(app: SocialApp) -> models.QuerySet[SocialAccount]:
     Accounts only this app can log in. They are useless without it, and allauth
     fails to list a user's accounts when one has no app.
     """
-    # Accounts of an app without a provider_id hold the provider's name instead,
-    # so they never match here. Nothing stops an admin from reusing an ID.
-    others = SocialApp.objects.filter(provider_id=app.provider_id).exclude(pk=app.pk)
-    if others.exists():
+    # What allauth stores as the account's provider
+    provider = app.provider_id or app.provider
+    # Including those from settings
+    apps = get_social_adapter().list_apps(None, provider=provider)
+    if any(other.pk != app.pk for other in apps):
         return SocialAccount.objects.none()
-    return SocialAccount.objects.filter(provider=app.provider_id)
+    return SocialAccount.objects.filter(provider=provider)
+
+
+def get_app_fingerprint(app: SocialApp) -> str:
+    """Changes with anything that decides who vouches for the app's users."""
+    values = [app.provider, app.provider_id, app.client_id, app.settings]
+    # Settings of an app from Django settings can hold any object
+    dumped = json.dumps(values, sort_keys=True, default=str)
+    return hashlib.sha256(dumped.encode()).hexdigest()
