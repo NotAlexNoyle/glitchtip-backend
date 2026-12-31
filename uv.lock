@@ -3676,14 +3676,14 @@ wheels = [
 
 [[package]]
 name = "servestatic"
-version = "4.3.4"
+version = "4.5.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "asgiref" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/dc/62/d0c5e77182fde15b6f04157aa1362a19b3e50436f782c7e090d6bf0aa73f/servestatic-4.3.4.tar.gz", hash = "sha256:fef61ea48b708f1e3a7f7fd29b3e70ad563486933ba1df97018f335e1abe9997", size = 33755, upload-time = "2026-09-07T02:13:36.294Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/81/fe/0e87d342787dba7c9c97354e920859af3233f7a0dbce0fb4de1f7889d23b/servestatic-4.5.3.tar.gz", hash = "sha256:05c0d0b424c7acf6b766ff573622794a1718b097273a9bc818c012b8f01843d5", size = 42839, upload-time = "2026-12-29T09:27:45.12Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/05/7c/f0f0ebb0d4d6864eeab8396556d906fbac4159e8a9e9bc687c48a87c119b/servestatic-4.3.4-py3-none-any.whl", hash = "sha256:5e467887d527ae7e8f12b511d6e99cf3b842a9f988e1a4d01f13e7e7e0e6b7dd", size = 40888, upload-time = "2026-09-07T02:13:35.042Z" },
+    { url = "https://files.pythonhosted.org/packages/01/92/205ac578867299e8ac3e0e462815e5f529281932866e0d00144766706ab2/servestatic-4.5.3-py3-none-any.whl", hash = "sha256:b3ebe10ae61027c17aec16472dad2ca99e85f1a172180e383f3e4e143d7e1e24", size = 49978, upload-time = "2026-12-29T09:27:43.974Z" },
 ]
 
 [package.optional-dependencies]
