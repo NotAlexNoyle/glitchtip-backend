@@ -11,6 +11,7 @@
 - Fix: The member list and transferring ownership no longer fail with a server error for an organization that has no account owner. When the account owner is an invite that hasn't been accepted, quota email and new Stripe customers use an owner's address instead of failing.
 - Fix: Alert preferences can only be saved for projects in your own organizations. A preference for any other project had no effect.
 - Perf: The issue detail and event detail pages, and the settings request that every page load makes, take less CPU on the web server.
+- Feat: Organization detail API responses include `ssoAvailable`, which tells whether the organization may add its own single sign-on providers. It is always true on self-hosted servers.
 - Deps: `six` and django-postgres-partition are no longer installed, and `python-dateutil` is now a declared dependency (#551). python-dateutil 4.0, boto3 1.45.
 - Change: The Django admin no longer has CSV import and export buttons for users, organizations, organization members, projects and teams, and the `manage.py export` command is gone. Importing from another GlitchTip through the API or with `manage.py import` still works, and `manage.py import` now keeps the organization's slug. django-import-export, tablib and diff-match-patch are no longer installed.
 

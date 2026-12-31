@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from django.conf import settings
 from ninja import Field, ModelSchema, Schema
 from pydantic import ConfigDict
 
@@ -65,6 +66,8 @@ class OrganizationDetailSchema(OrganizationSchema, ModelSchema):
     projects: list[ProjectTeamSchema]
     teams: list[TeamSchema]
     access: list[Scopes]
+    sso_available: bool
+    """Whether the organization may add its own single sign-on providers."""
 
     class Meta(OrganizationSchema.Meta):
         fields = OrganizationSchema.Meta.fields + ["open_membership"]
@@ -72,3 +75,7 @@ class OrganizationDetailSchema(OrganizationSchema, ModelSchema):
     @staticmethod
     def resolve_access(obj):
         return OrganizationUserRole.get_role(obj.actor_role)["scopes"]
+
+    @staticmethod
+    def resolve_sso_available(obj):
+        return not settings.BILLING_ENABLED or obj.sso_in_plan

@@ -145,6 +145,29 @@ class OrganizationSocialAppAPITestCase(TestCase):
         )
         self.assertEqual(res.status_code, 403)
 
+    async def test_sso_available_matches_create(self):
+        """The UI offers the form on this field, so it must agree with create."""
+        url = reverse("api:get_organization", args=[self.organization.slug])
+
+        async def check(expected):
+            detail = await self.async_client.get(url)
+            self.assertIs(detail.json()["ssoAvailable"], expected)
+            res = await self.async_client.post(
+                self.list_url, VALID_PAYLOAD, "application/json"
+            )
+            self.assertEqual(res.status_code, 201 if expected else 403)
+
+        # Another organization's plan doesn't count
+        await make_sso_subscription(await baker.amake("organizations_ext.Organization"))
+        await check(False)
+        with override_settings(BILLING_ENABLED=False):
+            await check(True)
+        subscription = await make_sso_subscription(self.organization)
+        await check(True)
+        subscription.status = SubscriptionStatus.CANCELED
+        await subscription.asave()
+        await check(False)
+
     @override_settings(BILLING_ENABLED=False, ENABLE_ORGANIZATION_CREATION=False)
     async def test_create_self_hosted(self):
         """Self-host has no subscription to check, so creation is ungated."""

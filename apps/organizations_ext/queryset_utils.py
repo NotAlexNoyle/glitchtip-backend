@@ -13,10 +13,25 @@ def get_organization_for_user(
     return Organization.objects.filter(users=user_id, slug=organization_slug)
 
 
+def get_sso_subscriptions() -> QuerySet:
+    """Subscriptions whose plan lets the organization manage its own SSO."""
+    # Imported here because apps.stripe imports this app at module load.
+    from apps.stripe.constants import ACTIVE_SUBSCRIPTION_STATUSES
+    from apps.stripe.models import StripeSubscription
+
+    return StripeSubscription.objects.filter(
+        status__in=ACTIVE_SUBSCRIPTION_STATUSES, price__product__allow_sso=True
+    )
+
+
 def prefetch_organization_details(
     qs: QuerySet[Organization], user_id: int
 ) -> QuerySet[Organization]:
-    return qs.prefetch_related(
+    return qs.annotate(
+        sso_in_plan=Exists(
+            get_sso_subscriptions().filter(organization_id=OuterRef("pk"))
+        )
+    ).prefetch_related(
         Prefetch(
             "projects",
             queryset=Project.annotate_is_member(Project.objects, user_id),

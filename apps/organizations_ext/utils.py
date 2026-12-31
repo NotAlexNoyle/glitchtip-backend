@@ -4,6 +4,8 @@ from django.db.utils import IntegrityError
 from apps.organizations_ext.models import Organization
 from apps.uptime.constants import DEFAULT_MAX_MONITORS_PER_ORGANIZATION
 
+from .queryset_utils import get_sso_subscriptions
+
 
 async def is_organization_creation_open() -> bool:
     return (
@@ -23,15 +25,7 @@ async def organization_can_customize_sso(organization: Organization) -> bool:
     """
     if not settings.BILLING_ENABLED:
         return True
-    # Imported here because apps.stripe imports this app at module load.
-    from apps.stripe.constants import ACTIVE_SUBSCRIPTION_STATUSES
-    from apps.stripe.models import StripeSubscription
-
-    return await StripeSubscription.objects.filter(
-        organization=organization,
-        status__in=ACTIVE_SUBSCRIPTION_STATUSES,
-        price__product__allow_sso=True,
-    ).aexists()
+    return await get_sso_subscriptions().filter(organization=organization).aexists()
 
 
 async def get_uptime_monitor_limit(organization: Organization) -> int | None:
