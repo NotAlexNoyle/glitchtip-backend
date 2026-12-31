@@ -200,9 +200,9 @@ def save_linked_social_app(social_app_id: int, payload) -> None:
                 raise HttpError(
                     400, "Enter the client secret again to change the server URL"
                 )
+            link.withdraw_approval(social_app)
+            link.save(update_fields=["is_approved", "previous_issuer"])
             social_app.settings = {**app_settings, "server_url": server_url}
-            link.is_approved = False
-            link.save(update_fields=["is_approved"])
         if payload.client_secret:
             social_app.secret = payload.client_secret
         social_app.save(update_fields=["name", "client_id", "secret", "settings"])

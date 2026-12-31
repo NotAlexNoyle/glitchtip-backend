@@ -60,14 +60,15 @@ class UserIn(CamelSchema, ModelSchema):
         ]
 
 
-class UserSchema(CamelSchema, ModelSchema):
+class MemberUserSchema(CamelSchema, ModelSchema):
+    """A user as other members of their organization see them."""
+
     id: str
     options: UserOptions
     username: EmailStr = Field(validation_alias="email")
     created: datetime = Field(alias="dateJoined")
     email: EmailStr
     has_usable_password: bool = Field(alias="hasPasswordAuth")
-    socialaccount_set: list[SocialAccountSchema] = Field(alias="identities")
 
     class Meta(UserIn.Meta):
         fields = [
@@ -84,6 +85,12 @@ class UserSchema(CamelSchema, ModelSchema):
     @staticmethod
     def resolve_id(obj):
         return str(obj.id)
+
+
+class UserSchema(MemberUserSchema):
+    """Only for the user's own requests: identities are private to them."""
+
+    socialaccount_set: list[SocialAccountSchema] = Field(alias="identities")
 
 
 class UserDetailSchema(UserSchema):

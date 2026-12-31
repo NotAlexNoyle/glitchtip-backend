@@ -2,7 +2,7 @@ import logging
 
 from allauth.account.internal.flows.login import record_authentication
 from allauth.socialaccount import app_settings as socialaccount_app_settings
-from allauth.socialaccount.models import SocialApp
+from allauth.socialaccount.models import SocialAccount, SocialApp
 from allauth_async.account.adapter import AsyncDefaultAccountAdapter
 from allauth_async.account.internal.flows.login import arecord_authentication
 from allauth_async.socialaccount.adapter import AsyncDefaultSocialAccountAdapter
@@ -112,10 +112,15 @@ class CustomSocialAccountAdapter(AsyncDefaultSocialAccountAdapter):
                 client_id=app.client_id,
                 settings=app.settings,
             ).aexists()
+        # Loaded before this check. Approving can remove it at the same time, so
+        # look after seeing the approval.
+        account = sociallogin.account
+        if not blocked and account.pk is not None:
+            blocked = not await SocialAccount.objects.filter(pk=account.pk).aexists()
         if blocked:
             # The login page only shows a general error.
             logger.warning(
-                "Social login through %s refused: not approved, or changed since",
+                "Social login through %s refused: not approved, or changed or removed since",
                 sociallogin.account.provider,
             )
         return blocked

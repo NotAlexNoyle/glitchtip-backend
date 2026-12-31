@@ -585,6 +585,15 @@ class OrganizationSocialApp(models.Model):
         "manager changing the server URL clears this. Clearing it doesn't end "
         "existing sessions.",
     )
+    # What get_issuer returned when the approval was last withdrawn. Blank if it
+    # never was, or on a server that upgraded with the provider unapproved.
+    previous_issuer = models.TextField(blank=True, default="", db_default="")
+
+    def withdraw_approval(self, app: SocialApp):
+        """Without saving. The app is as it was approved, before any change."""
+        if self.is_approved:
+            self.previous_issuer = get_issuer(app)
+        self.is_approved = False
 
     def keeps_app_when_deleted(self) -> bool:
         """
@@ -640,3 +649,33 @@ def get_app_fingerprint(app: SocialApp) -> str:
     # Settings of an app from Django settings can hold any object
     dumped = json.dumps(values, sort_keys=True, default=str)
     return hashlib.sha256(dumped.encode()).hexdigest()
+
+
+# The settings of an app that decide which server says who a user is, for each
+# provider type that allauth reads them for
+ISSUER_SETTINGS = {
+    "openid_connect": ("server_url", "openid_configuration_overrides", "uid_field"),
+    "gitlab": ("gitlab_url",),
+    "microsoft": ("login_url", "tenant", "graph_url"),
+    "nextcloud": ("server",),
+    "okta": ("uid_field",),
+}
+# Those that decide which accounts it can then log in, for any type
+TRUST_SETTINGS = ("email_authentication", "verified_email")
+
+
+def get_issuer(app: SocialApp) -> str:
+    """
+    What to check before approving an app: who says who a user is, and what it is
+    believed about. In ASCII, so that a lookalike letter stands out.
+    """
+    app_settings = app.settings if isinstance(app.settings, dict) else {}
+    # The usual case is only a URL
+    parts = [] if app.provider == "openid_connect" else [app.provider]
+    for name in (*ISSUER_SETTINGS.get(app.provider, ()), *TRUST_SETTINGS):
+        if name == "server_url":
+            parts.append(str(app_settings.get(name) or "").strip())
+        elif name in app_settings:
+            parts.append(f"{name}={json.dumps(app_settings[name], sort_keys=True)}")
+    issuer = " ".join(filter(None, parts))
+    return issuer.encode("ascii", "backslashreplace").decode()

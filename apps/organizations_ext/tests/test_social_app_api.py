@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import requests
-from allauth.socialaccount.models import SocialApp
+from allauth.socialaccount.models import SocialAccount, SocialApp
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from model_bakery import baker
@@ -464,7 +464,7 @@ class OrgSocialAppSignupTestCase(TestCase):
         for provider, client_id, is_open in cases:
             with self.subTest(provider=provider, client_id=client_id):
                 sociallogin = SimpleNamespace(
-                    account=SimpleNamespace(provider=provider),
+                    account=SocialAccount(provider=provider),
                     state={},
                     provider=SimpleNamespace(app=SocialApp(client_id=client_id)),
                 )

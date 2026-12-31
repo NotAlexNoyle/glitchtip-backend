@@ -3,11 +3,12 @@ from importlib import import_module
 from unittest import mock
 
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialLogin
-from asgiref.sync import async_to_sync
+from asgiref.sync import async_to_sync, sync_to_async
 from django.apps import apps
+from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
-from django.db import connection
+from django.db import connection, transaction
 from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -17,6 +18,7 @@ from apps.organizations_ext.models import (
     OrganizationSocialApp,
     get_app_accounts,
     get_app_fingerprint,
+    get_issuer,
 )
 from apps.organizations_ext.social_app_api import save_linked_social_app
 from apps.users.models import User
@@ -95,6 +97,32 @@ class SocialAppApprovalTestCase(TestCase):
 
         with mock.patch.object(
             CustomSocialAccountAdapter, "apre_social_login", delete_first
+        ):
+            log_in_with_sso(self.client, "acme", sub="linked")
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_login_cannot_restore_a_removed_account(self):
+        @sync_to_async
+        def remove_first(account):
+            SocialAccount.objects.all().delete()
+            with transaction.atomic():
+                account.save()
+
+        with mock.patch.object(SocialAccount, "asave", remove_first):
+            res = log_in_with_sso(self.client, "acme", sub="linked")
+        self.assertIn("error=", res["Location"])
+        self.assertFalse(SocialAccount.objects.exists())
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_removing_an_account_during_its_login_stops_it(self):
+        original = CustomSocialAccountAdapter.apre_social_login
+
+        async def remove_first(adapter, request, sociallogin):
+            await SocialAccount.objects.all().adelete()
+            await original(adapter, request, sociallogin)
+
+        with mock.patch.object(
+            CustomSocialAccountAdapter, "apre_social_login", remove_first
         ):
             log_in_with_sso(self.client, "acme", sub="linked")
         self.assertNotIn("_auth_user_id", self.client.session)
@@ -208,6 +236,25 @@ class SocialAppApprovalTestCase(TestCase):
                     account=SocialAccount(provider="acme"),
                 )
                 self.assertIs(org_social_apps_for_login(login).exists(), approved)
+
+    def test_members_do_not_see_each_others_sso_ids(self):
+        member = self.organization.add_user(self.linked_user)
+        team = baker.make("teams.Team", organization=self.organization)
+        team.members.add(member)
+        slug = self.organization.slug
+        self.client.force_login(self.linked_user)
+        own = self.client.get(reverse("api:get_user", args=["me"]))
+        self.assertEqual(own.json()["identities"][0]["uid"], "linked")
+        self.client.force_login(self.owner)
+        for name, args in (
+            ("list_organization_members", [slug]),
+            ("list_team_organization_members", [slug, team.slug]),
+            ("get_organization_member", [slug, member.pk]),
+        ):
+            with self.subTest(name):
+                res = self.client.get(reverse(f"api:{name}", args=args))
+                self.assertContains(res, self.linked_user.email)
+                self.assertNotContains(res, "identities")
 
     def test_api_keeps_approval_until_the_issuer_changes(self):
         # As an admin may have entered it. The API strips the slash of new ones.
@@ -450,7 +497,9 @@ class SocialAppAdminTestCase(TestCase):
         approval = {"is_approved": "on", "shown_issuer": "https://idp.example.com"}
         payload = mock.Mock(server_url="https://idp.example.com", client_secret="")
         payload.configure_mock(name="Acme", client_id="acme-client")
+        OrganizationSocialApp.objects.update(is_approved=True)
         for name, change in (
+            ("withdrawal", lambda: self.client.post(url, {})),
             ("app", lambda: self.save_app(name="Renamed")),
             ("approval", lambda: self.client.post(url, approval)),
             ("api", lambda: save_linked_social_app.func(self.app.pk, payload)),
@@ -508,6 +557,182 @@ class SocialAppAdminTestCase(TestCase):
         # Its issuer wasn't shown, and the old app would become server-wide
         self.assertEqual(self.link.social_app, self.app)
         self.assertNotEqual(self.link.organization_id, data["organization"])
+
+    def test_approving_asks_about_existing_logins(self):
+        url = reverse(
+            "admin:organizations_ext_organizationsocialapp_change", args=[self.link.pk]
+        )
+        question = "still the login server"
+        self.assertNotContains(self.client.get(url), question)
+        other = baker.make(SocialAccount, provider="github")
+        data = {"is_approved": "on", "shown_issuer": "https://idp.example.com"}
+        for choice, approved, kept in (
+            (None, False, True),
+            ("keep", True, True),
+            ("remove", True, False),
+        ):
+            with self.subTest(choice=choice):
+                OrganizationSocialApp.objects.update(is_approved=False)
+                SocialAccount.objects.filter(provider="acme").delete()
+                account = baker.make(SocialAccount, provider="acme")
+                self.assertContains(self.client.get(url), question)
+                answer = {"existing_logins": choice} if choice else {}
+                res = self.client.post(url, {**data, **answer})
+                self.link.refresh_from_db()
+                self.assertIs(self.link.is_approved, approved)
+                if not approved:
+                    self.assertContains(res, "Choose whether to keep")
+                logins = SocialAccount.objects.filter(pk=account.pk)
+                self.assertIs(logins.exists(), kept)
+                self.assertTrue(User.objects.filter(pk=account.user_id).exists())
+        self.assertIn(
+            "Deleted logins through it “1”",
+            LogEntry.objects.latest("pk").get_change_message(),
+        )
+        OrganizationSocialApp.objects.update(is_approved=False)
+        baker.make(SocialAccount, provider="acme")
+        res = self.client.post(url, {"existing_logins": "remove"})
+        self.assertContains(res, "only kept or removed when you approve")
+        OrganizationSocialApp.objects.update(is_approved=True)
+        self.assertTrue(SocialAccount.objects.filter(pk=other.pk).exists())
+        # An answer that would do nothing isn't reported as done
+        account = baker.make(SocialAccount, provider="acme")
+        self.assertNotContains(self.client.get(url), question)
+        res = self.client.post(url, {**data, "existing_logins": "remove"})
+        self.assertContains(res, "changed while this page was open")
+        self.assertEqual(
+            self.client.post(url, {**data, "is_public": "on"}).status_code, 302
+        )
+        self.assertTrue(SocialAccount.objects.filter(pk=account.pk).exists())
+
+    def test_approving_the_same_issuer_again_does_not_ask(self):
+        url = reverse(
+            "admin:organizations_ext_organizationsocialapp_change", args=[self.link.pk]
+        )
+        baker.make(SocialAccount, provider="acme")
+        OrganizationSocialApp.objects.update(is_approved=True)
+        self.client.post(url, {})  # Withdraws it
+        data = {"is_approved": "on", "shown_issuer": "https://idp.example.com"}
+        self.client.post(url, data)
+        self.link.refresh_from_db()
+        self.assertTrue(self.link.is_approved)
+
+    def test_new_issuer_is_shown_with_the_one_approved_before(self):
+        baker.make(SocialAccount, provider="acme")
+        baker.make(SocialAccount, provider="renamed")
+        link_url = reverse(
+            "admin:organizations_ext_organizationsocialapp_change", args=[self.link.pk]
+        )
+
+        def change_with_api(url):
+            payload = mock.Mock(server_url=url, client_secret="new")
+            payload.configure_mock(name="Acme", client_id="acme-client")
+            save_linked_social_app.func(self.app.pk, payload)
+
+        def change_in_admin(**data):
+            self.assertEqual(self.save_app(**data).status_code, 302)
+
+        def change_twice():
+            change_with_api("https://8.8.8.8/one")
+            change_with_api("https://8.8.8.8/two")
+
+        def rename_while_pending():
+            OrganizationSocialApp.objects.update(is_approved=False, previous_issuer=old)
+            change_in_admin(provider_id="renamed")
+
+        new = json.dumps({"server_url": "https://new.example.com"})
+        old = "https://idp.example.com"
+        for name, change, shown in (
+            ("api", change_twice, old),
+            ("admin", lambda: change_in_admin(settings=new), old),
+            ("provider ID", lambda: change_in_admin(provider_id="renamed"), "Unknown"),
+            ("provider ID while pending", rename_while_pending, "Unknown"),
+        ):
+            with self.subTest(name):
+                SocialApp.objects.filter(pk=self.app.pk).update(
+                    provider_id="acme", settings={"server_url": old}
+                )
+                OrganizationSocialApp.objects.update(
+                    is_approved=True, previous_issuer=""
+                )
+                change()
+                self.link.refresh_from_db()
+                self.assertFalse(self.link.is_approved)
+                res = self.client.get(link_url)
+                self.assertContains(res, "still the login server")
+                self.assertContains(res, f'<div class="readonly">{shown}</div>')
+        # Whatever accounts the type's name stands for, they are others now
+        SocialApp.objects.filter(pk=self.app.pk).update(
+            provider="github", provider_id="", settings={}
+        )
+        baker.make(SocialAccount, provider="gitlab")
+        OrganizationSocialApp.objects.update(is_approved=True)
+        change_in_admin(provider="gitlab", provider_id="", settings="")
+        self.assertContains(self.client.get(link_url), ">Unknown<")
+        SocialApp.objects.filter(pk=self.app.pk).update(
+            provider="openid_connect",
+            provider_id="renamed",
+            settings={"server_url": old},
+        )
+        # A change that doesn't matter, and one before anybody logged in
+        OrganizationSocialApp.objects.update(is_approved=True)
+        change_in_admin(provider_id="renamed", name="Other")
+        SocialAccount.objects.all().delete()
+        change_in_admin(settings=new, provider_id="renamed")
+        self.link.refresh_from_db()
+        self.assertTrue(self.link.is_approved)
+
+    def test_logins_shared_with_another_app_are_not_removed(self):
+        # Both use the provider type as their accounts' provider
+        SocialApp.objects.filter(pk=self.app.pk).update(provider_id="")
+        baker.make(SocialApp, provider="openid_connect", provider_id="")
+        account = baker.make(SocialAccount, provider="openid_connect")
+        res = self.client.post(
+            reverse(
+                "admin:organizations_ext_organizationsocialapp_change",
+                args=[self.link.pk],
+            ),
+            {
+                "is_approved": "on",
+                "shown_issuer": "https://idp.example.com",
+                "existing_logins": "remove",
+            },
+        )
+        self.assertContains(res, "has the same provider ID")
+        self.link.refresh_from_db()
+        self.assertFalse(self.link.is_approved)
+        self.assertTrue(SocialAccount.objects.filter(pk=account.pk).exists())
+
+    def test_approval_shows_what_the_provider_is_believed_about(self):
+        url = "https://idp.acme.com"
+        for provider, app_settings, shown in (
+            ("openid_connect", {"server_url": url, "brand": "x"}, url),
+            ("openid_connect", {"uid_field": "email"}, 'uid_field="email"'),
+            (
+                "openid_connect",
+                {"openid_configuration_overrides": {"issuer": url}},
+                'openid_configuration_overrides={"issuer": "https://idp.acme.com"}',
+            ),
+            # Logs in any existing account by email
+            (
+                "openid_connect",
+                {"server_url": url, "email_authentication": True},
+                f"{url} email_authentication=true",
+            ),
+            ("gitlab", {"verified_email": True}, "gitlab verified_email=true"),
+            # Doesn't read server_url
+            ("gitlab", {"server_url": url, "gitlab_url": "u"}, 'gitlab gitlab_url="u"'),
+            ("nextcloud", {"server": url}, f'nextcloud server="{url}"'),
+            (
+                "microsoft",
+                {"tenant": "t", "login_url": "l", "graph_url": "g"},
+                'microsoft login_url="l" tenant="t" graph_url="g"',
+            ),
+            ("okta", {"uid_field": "email"}, 'okta uid_field="email"'),
+        ):
+            with self.subTest(provider=provider, app_settings=app_settings):
+                app = SocialApp(provider=provider, settings=app_settings)
+                self.assertEqual(get_issuer(app), shown)
 
     def test_link_added_by_an_admin_is_approved_by_default(self):
         res = self.client.get(

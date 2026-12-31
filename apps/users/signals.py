@@ -1,7 +1,10 @@
 import logging
 
 from allauth.account.signals import user_logged_in
+from allauth.socialaccount.models import SocialAccount
+from django.core.exceptions import PermissionDenied
 from django.db.models import Prefetch
+from django.db.models.signals import pre_save
 from django.dispatch import receiver
 
 from apps.organizations_ext.models import (
@@ -42,3 +45,17 @@ async def add_user_to_socialapp_organization(request, user, sociallogin=None, **
             # a social app bootstraps on first SSO login.
             await organization.aadd_user(user)
             logger.info(f"Added {organization} to {user}")
+
+
+@receiver(pre_save, sender=SocialAccount)
+def keep_deleted_accounts_deleted(instance: SocialAccount, **kwargs):
+    """
+    save() inserts a row that was deleted since it was loaded. allauth saves the
+    account during a login, which would undo removing it at that moment.
+    """
+    if not instance._state.adding:
+        instance._do_insert = refuse_insert
+
+
+def refuse_insert(*args, **kwargs):
+    raise PermissionDenied  # allauth shows it as a failed login

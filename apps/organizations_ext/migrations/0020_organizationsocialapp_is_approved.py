@@ -32,5 +32,10 @@ class Migration(migrations.Migration):
                 "Clearing it doesn't end existing sessions.",
             ),
         ),
+        migrations.AddField(
+            model_name="organizationsocialapp",
+            name="previous_issuer",
+            field=models.TextField(blank=True, db_default="", default=""),
+        ),
         migrations.RunPython(approve_existing, migrations.RunPython.noop),
     ]

@@ -51,7 +51,7 @@ def annotate_actor_role(qs: QuerySet, user_id: int, org_ref: str) -> QuerySet:
 def select_organization_user_details(
     qs: QuerySet[OrganizationUser],
 ) -> QuerySet[OrganizationUser]:
-    return qs.select_related("user").prefetch_related("user__socialaccount_set")
+    return qs.select_related("user")
 
 
 def get_organizations_queryset(

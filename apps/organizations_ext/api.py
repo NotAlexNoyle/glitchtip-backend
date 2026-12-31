@@ -436,9 +436,7 @@ async def set_organization_owner(
 async def validate_token(org_user_id: int, token: str) -> OrganizationUser:
     """Validate invite token and return org user"""
     org_user = await aget_object_or_404(
-        OrganizationUser.objects.all()
-        .select_related("organization", "user")
-        .prefetch_related("user__socialaccount_set"),
+        OrganizationUser.objects.all().select_related("organization", "user"),
         pk=org_user_id,
     )
     if not InvitationTokenGenerator().check_token(org_user, token):
@@ -486,7 +484,6 @@ async def accept_invite(
     org_user = (
         await OrganizationUser.objects.filter(pk=org_user.pk)
         .select_related("organization", "user")
-        .prefetch_related("user__socialaccount_set")
         .aget()
     )
     return {"accept_invite": payload.accept_invite, "org_user": org_user}

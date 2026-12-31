@@ -7,7 +7,7 @@ from django.urls import NoReverseMatch, reverse
 from ninja import Field, ModelSchema
 from pydantic import ConfigDict, EmailStr
 
-from apps.users.schema import UserSchema
+from apps.users.schema import MemberUserSchema
 from glitchtip.schema import CamelSchema
 from glitchtip.utils import absolute_url
 
@@ -73,7 +73,7 @@ class OrganizationUserSchema(CamelSchema, ModelSchema):
     role_name: str
     created: datetime = Field(alias="dateCreated")
     email: str
-    user: UserSchema | None = None
+    user: MemberUserSchema | None = None
     pending: bool
     is_owner: bool
 
